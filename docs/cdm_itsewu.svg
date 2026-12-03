@@ -1,0 +1,443 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2820 1660" width="2820" height="1660" style="background:#ffffff; font-family:'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif;">
+  <defs>
+    <filter id="shadow" x="-5%" y="-5%" width="115%" height="115%">
+      <feDropShadow dx="2" dy="5" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+
+    <!-- Marker: Exactly One (||) at Start -->
+    <marker id="one-start" viewBox="0 0 16 16" refX="2" refY="8" markerWidth="16" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto">
+      <line x1="4" y1="1" x2="4" y2="15" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="10" y1="1" x2="10" y2="15" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+    </marker>
+
+    <!-- Marker: Zero or One (|o) at Start -->
+    <marker id="zero-one-start" viewBox="0 0 22 16" refX="1" refY="8" markerWidth="22" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto">
+      <line x1="6" y1="1" x2="6" y2="15" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="16" cy="8" r="5" fill="#ffffff" stroke="#0f766e" stroke-width="2.2"/>
+    </marker>
+
+    <!-- Marker: Zero or One (o|) at End -->
+    <marker id="zero-one-end" viewBox="0 0 22 16" refX="21" refY="8" markerWidth="22" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto">
+      <circle cx="6" cy="8" r="5" fill="#ffffff" stroke="#0f766e" stroke-width="2.2"/>
+      <line x1="16" y1="1" x2="16" y2="15" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+    </marker>
+
+    <!-- Marker: One or Many (|<) at End -->
+    <marker id="crow-one-end" viewBox="0 0 26 16" refX="25" refY="8" markerWidth="26" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto">
+      <line x1="6" y1="1" x2="6" y2="15" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M 6 8 L 24 1 M 6 8 L 24 15 M 6 8 L 24 8" fill="none" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+    </marker>
+
+    <!-- Marker: Zero or Many (o<) at End -->
+    <marker id="crow-zero-end" viewBox="0 0 28 16" refX="27" refY="8" markerWidth="28" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto">
+      <circle cx="7" cy="8" r="5" fill="#ffffff" stroke="#0f766e" stroke-width="2.2"/>
+      <path d="M 14 8 L 26 1 M 14 8 L 26 15 M 14 8 L 26 8" fill="none" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+    </marker>
+  </defs>
+  <style>
+    .title { font-size: 28px; font-weight: 800; fill: #0f172a; letter-spacing: 0.5px; }
+    .subtitle { font-size: 15px; font-weight: 500; fill: #64748b; }
+
+    .tbl-bg { fill: #ffffff; stroke: #334155; stroke-width: 1.8px; rx: 6px; }
+    .tbl-header { fill: #0d9488; rx: 5px; }
+    .tbl-header-assoc { fill: #0284c7; rx: 5px; }
+    .tbl-title { font-size: 15.5px; font-weight: 700; fill: #ffffff; text-anchor: middle; dominant-baseline: middle; letter-spacing: 0.4px; }
+    .tbl-divider { stroke: #cbd5e1; stroke-width: 1px; }
+
+    .col-pk { font-size: 10.5px; font-weight: 800; fill: #b45309; font-family: ui-monospace, SFMono-Regular, monospace; }
+    .col-fk { font-size: 10.5px; font-weight: 800; fill: #0284c7; font-family: ui-monospace, monospace; }
+    .col-pk-fk { font-size: 9.8px; font-weight: 800; fill: #7c3aed; font-family: ui-monospace, monospace; }
+    .col-uq { font-size: 10.5px; font-weight: 800; fill: #059669; font-family: ui-monospace, monospace; }
+    .col-pk-name { font-size: 12px; font-weight: 700; fill: #0f172a; font-family: ui-monospace, SFMono-Regular, monospace; text-decoration: underline; text-underline-offset: 3px; }
+    .col-name { font-size: 12px; font-weight: 600; fill: #0f172a; font-family: ui-monospace, SFMono-Regular, monospace; }
+    .col-type { font-size: 11px; font-weight: 500; fill: #475569; font-family: ui-monospace, monospace; }
+    .col-m { font-size: 10.5px; font-weight: 800; fill: #dc2626; font-family: ui-monospace, monospace; }
+    .col-opt { font-size: 10px; font-weight: 600; fill: #94a3b8; font-family: ui-monospace, monospace; }
+
+    .rel-line { stroke: #0f766e; stroke-width: 2.2px; fill: none; }
+    .rel-badge { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2px; rx: 11px; }
+    .rel-text { font-size: 11px; font-weight: 700; fill: #0f766e; text-anchor: middle; dominant-baseline: middle; }
+  </style>
+
+  <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+    <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#f1f5f9" stroke-width="1"/>
+  </pattern>
+  <rect width="2820" height="1660" fill="url(#grid)" />
+
+  <text x="70" y="55" class="title">CONCEPTUAL DATA MODEL (CDM) — ITSEWU</text>
+  <text x="70" y="84" class="subtitle">Aplikasi Pencatatan &amp; Monitoring Keuangan Personal + Organisasi (Tanpa Foreign Key, Atribut Konseptual &amp; Entitas Asosiasi) | Crow&apos;s Foot — Teknik Informatika ITS</text>
+
+  <!-- TABLE: Workspace_Member (x=70, y=140, w=430, h=100) -->
+  <g transform="translate(70, 140)" filter="url(#shadow)">
+    <rect width="430" height="100" class="tbl-bg"/>
+    <rect width="430" height="38" class="tbl-header-assoc"/>
+    <text x="215" y="21" class="tbl-title">Workspace_Member</text>
+    <line x1="0" y1="38" x2="430" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="100" class="tbl-divider"/>
+    <text x="72" y="57" class="col-name">role</text>
+    <text x="223" y="57" class="col-type">VarChar(10)</text>
+    <text x="392" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="430" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">joined_at</text>
+    <text x="223" y="85" class="col-type">Timestamp</text>
+    <text x="392" y="85" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: User (x=70, y=560, w=430, h=184) -->
+  <g transform="translate(70, 560)" filter="url(#shadow)">
+    <rect width="430" height="184" class="tbl-bg"/>
+    <rect width="430" height="38" class="tbl-header"/>
+    <text x="215" y="21" class="tbl-title">User</text>
+    <line x1="0" y1="38" x2="430" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="184" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">user_id</text>
+    <text x="223" y="57" class="col-type">Integer</text>
+    <text x="392" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="430" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="223" y="85" class="col-type">VarChar(100)</text>
+    <text x="392" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="430" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">email</text>
+    <text x="223" y="113" class="col-type">VarChar(150)</text>
+    <text x="392" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="430" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">password_hash</text>
+    <text x="223" y="141" class="col-type">VarChar(255)</text>
+    <text x="392" y="141" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="150" x2="430" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">created_at</text>
+    <text x="223" y="169" class="col-type">Timestamp</text>
+    <text x="392" y="169" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Workspace (x=730, y=140, w=450, h=212) -->
+  <g transform="translate(730, 140)" filter="url(#shadow)">
+    <rect width="450" height="212" class="tbl-bg"/>
+    <rect width="450" height="38" class="tbl-header"/>
+    <text x="225" y="21" class="tbl-title">Workspace</text>
+    <line x1="0" y1="38" x2="450" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="212" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">workspace_id</text>
+    <text x="234" y="57" class="col-type">Integer</text>
+    <text x="412" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="450" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="234" y="85" class="col-type">VarChar(100)</text>
+    <text x="412" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="450" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">tipe</text>
+    <text x="234" y="113" class="col-type">VarChar(15)</text>
+    <text x="412" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="450" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">mode_anggota</text>
+    <text x="234" y="141" class="col-type">VarChar(10)</text>
+    <text x="409" y="141" class="col-opt">NULL</text>
+    <line x1="0" y1="150" x2="450" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">iuran_aktif</text>
+    <text x="234" y="169" class="col-type">Boolean</text>
+    <text x="412" y="169" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="178" x2="450" y2="178" class="tbl-divider"/>
+    <text x="72" y="197" class="col-name">created_at</text>
+    <text x="234" y="197" class="col-type">Timestamp</text>
+    <text x="412" y="197" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Category (x=730, y=560, w=450, h=240) -->
+  <g transform="translate(730, 560)" filter="url(#shadow)">
+    <rect width="450" height="240" class="tbl-bg"/>
+    <rect width="450" height="38" class="tbl-header"/>
+    <text x="225" y="21" class="tbl-title">Category</text>
+    <line x1="0" y1="38" x2="450" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="240" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">category_id</text>
+    <text x="234" y="57" class="col-type">Integer</text>
+    <text x="412" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="450" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="234" y="85" class="col-type">VarChar(100)</text>
+    <text x="412" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="450" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">tipe</text>
+    <text x="234" y="113" class="col-type">VarChar(10)</text>
+    <text x="412" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="450" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">perilaku</text>
+    <text x="234" y="141" class="col-type">VarChar(12)</text>
+    <text x="412" y="141" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="150" x2="450" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">jenis</text>
+    <text x="234" y="169" class="col-type">VarChar(50)</text>
+    <text x="409" y="169" class="col-opt">NULL</text>
+    <line x1="0" y1="178" x2="450" y2="178" class="tbl-divider"/>
+    <text x="72" y="197" class="col-name">aktif</text>
+    <text x="234" y="197" class="col-type">Boolean</text>
+    <text x="412" y="197" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="206" x2="450" y2="206" class="tbl-divider"/>
+    <text x="72" y="225" class="col-name">created_at</text>
+    <text x="234" y="225" class="col-type">Timestamp</text>
+    <text x="412" y="225" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Budget (x=730, y=1140, w=450, h=212) -->
+  <g transform="translate(730, 1140)" filter="url(#shadow)">
+    <rect width="450" height="212" class="tbl-bg"/>
+    <rect width="450" height="38" class="tbl-header"/>
+    <text x="225" y="21" class="tbl-title">Budget</text>
+    <line x1="0" y1="38" x2="450" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="212" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">budget_id</text>
+    <text x="234" y="57" class="col-type">Integer</text>
+    <text x="412" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="450" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="234" y="85" class="col-type">VarChar(100)</text>
+    <text x="409" y="85" class="col-opt">NULL</text>
+    <line x1="0" y1="94" x2="450" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">tgl_mulai</text>
+    <text x="234" y="113" class="col-type">Date</text>
+    <text x="412" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="450" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">tgl_selesai</text>
+    <text x="234" y="141" class="col-type">Date</text>
+    <text x="412" y="141" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="150" x2="450" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">limit_amount</text>
+    <text x="234" y="169" class="col-type">Number(15,2)</text>
+    <text x="412" y="169" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="178" x2="450" y2="178" class="tbl-divider"/>
+    <text x="72" y="197" class="col-name">created_at</text>
+    <text x="234" y="197" class="col-type">Timestamp</text>
+    <text x="412" y="197" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Financial_Goal (x=1440, y=140, w=470, h=212) -->
+  <g transform="translate(1440, 140)" filter="url(#shadow)">
+    <rect width="470" height="212" class="tbl-bg"/>
+    <rect width="470" height="38" class="tbl-header"/>
+    <text x="235" y="21" class="tbl-title">Financial_Goal</text>
+    <line x1="0" y1="38" x2="470" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="212" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">goal_id</text>
+    <text x="253" y="57" class="col-type">Integer</text>
+    <text x="432" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="470" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="253" y="85" class="col-type">VarChar(100)</text>
+    <text x="432" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="470" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">target_amount</text>
+    <text x="253" y="113" class="col-type">Number(15,2)</text>
+    <text x="432" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="470" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">target_date</text>
+    <text x="253" y="141" class="col-type">Date</text>
+    <text x="429" y="141" class="col-opt">NULL</text>
+    <line x1="0" y1="150" x2="470" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">status</text>
+    <text x="253" y="169" class="col-type">VarChar(10)</text>
+    <text x="432" y="169" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="178" x2="470" y2="178" class="tbl-divider"/>
+    <text x="72" y="197" class="col-name">created_at</text>
+    <text x="253" y="197" class="col-type">Timestamp</text>
+    <text x="432" y="197" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Detail (x=1440, y=560, w=470, h=156) -->
+  <g transform="translate(1440, 560)" filter="url(#shadow)">
+    <rect width="470" height="156" class="tbl-bg"/>
+    <rect width="470" height="38" class="tbl-header"/>
+    <text x="235" y="21" class="tbl-title">Detail</text>
+    <line x1="0" y1="38" x2="470" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="156" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">detail_id</text>
+    <text x="253" y="57" class="col-type">Integer</text>
+    <text x="432" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="470" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="253" y="85" class="col-type">VarChar(100)</text>
+    <text x="432" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="470" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">aktif</text>
+    <text x="253" y="113" class="col-type">Boolean</text>
+    <text x="432" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="470" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">created_at</text>
+    <text x="253" y="141" class="col-type">Timestamp</text>
+    <text x="432" y="141" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Transaction (x=1440, y=910, w=470, h=296) -->
+  <g transform="translate(1440, 910)" filter="url(#shadow)">
+    <rect width="470" height="296" class="tbl-bg"/>
+    <rect width="470" height="38" class="tbl-header"/>
+    <text x="235" y="21" class="tbl-title">Transaction</text>
+    <line x1="0" y1="38" x2="470" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="296" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">transaction_id</text>
+    <text x="253" y="57" class="col-type">Integer</text>
+    <text x="432" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="470" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">tipe</text>
+    <text x="253" y="85" class="col-type">VarChar(10)</text>
+    <text x="432" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="470" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">amount</text>
+    <text x="253" y="113" class="col-type">Number(15,2)</text>
+    <text x="432" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="470" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">tanggal</text>
+    <text x="253" y="141" class="col-type">Date</text>
+    <text x="432" y="141" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="150" x2="470" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">keterangan</text>
+    <text x="253" y="169" class="col-type">VarChar(255)</text>
+    <text x="429" y="169" class="col-opt">NULL</text>
+    <line x1="0" y1="178" x2="470" y2="178" class="tbl-divider"/>
+    <text x="72" y="197" class="col-name">status</text>
+    <text x="253" y="197" class="col-type">VarChar(10)</text>
+    <text x="432" y="197" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="206" x2="470" y2="206" class="tbl-divider"/>
+    <text x="72" y="225" class="col-name">created_at</text>
+    <text x="253" y="225" class="col-type">Timestamp</text>
+    <text x="432" y="225" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="234" x2="470" y2="234" class="tbl-divider"/>
+    <text x="72" y="253" class="col-name">approved_at</text>
+    <text x="253" y="253" class="col-type">Timestamp</text>
+    <text x="429" y="253" class="col-opt">NULL</text>
+    <line x1="0" y1="262" x2="470" y2="262" class="tbl-divider"/>
+    <text x="72" y="281" class="col-name">voided_at</text>
+    <text x="253" y="281" class="col-type">Timestamp</text>
+    <text x="429" y="281" class="col-opt">NULL</text>
+  </g>
+  <!-- TABLE: Goal_Contribution (x=2160, y=140, w=480, h=184) -->
+  <g transform="translate(2160, 140)" filter="url(#shadow)">
+    <rect width="480" height="184" class="tbl-bg"/>
+    <rect width="480" height="38" class="tbl-header"/>
+    <text x="240" y="21" class="tbl-title">Goal_Contribution</text>
+    <line x1="0" y1="38" x2="480" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="184" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">contribution_id</text>
+    <text x="259" y="57" class="col-type">Integer</text>
+    <text x="442" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="480" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">amount</text>
+    <text x="259" y="85" class="col-type">Number(15,2)</text>
+    <text x="442" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="480" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">tanggal</text>
+    <text x="259" y="113" class="col-type">Date</text>
+    <text x="442" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="480" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">keterangan</text>
+    <text x="259" y="141" class="col-type">VarChar(255)</text>
+    <text x="439" y="141" class="col-opt">NULL</text>
+    <line x1="0" y1="150" x2="480" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">created_at</text>
+    <text x="259" y="169" class="col-type">Timestamp</text>
+    <text x="442" y="169" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Iuran (x=2160, y=560, w=480, h=212) -->
+  <g transform="translate(2160, 560)" filter="url(#shadow)">
+    <rect width="480" height="212" class="tbl-bg"/>
+    <rect width="480" height="38" class="tbl-header"/>
+    <text x="240" y="21" class="tbl-title">Iuran</text>
+    <line x1="0" y1="38" x2="480" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="212" class="tbl-divider"/>
+    <text x="10" y="57" class="col-pk">&lt;pi&gt;</text>
+    <text x="72" y="57" class="col-pk-name">iuran_id</text>
+    <text x="259" y="57" class="col-type">Integer</text>
+    <text x="442" y="57" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="66" x2="480" y2="66" class="tbl-divider"/>
+    <text x="72" y="85" class="col-name">nama</text>
+    <text x="259" y="85" class="col-type">VarChar(100)</text>
+    <text x="442" y="85" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="94" x2="480" y2="94" class="tbl-divider"/>
+    <text x="72" y="113" class="col-name">amount_per_member</text>
+    <text x="259" y="113" class="col-type">Number(15,2)</text>
+    <text x="442" y="113" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="122" x2="480" y2="122" class="tbl-divider"/>
+    <text x="72" y="141" class="col-name">tenggat</text>
+    <text x="259" y="141" class="col-type">Date</text>
+    <text x="442" y="141" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="150" x2="480" y2="150" class="tbl-divider"/>
+    <text x="72" y="169" class="col-name">status</text>
+    <text x="259" y="169" class="col-type">VarChar(10)</text>
+    <text x="442" y="169" class="col-m">&lt;M&gt;</text>
+    <line x1="0" y1="178" x2="480" y2="178" class="tbl-divider"/>
+    <text x="72" y="197" class="col-name">created_at</text>
+    <text x="259" y="197" class="col-type">Timestamp</text>
+    <text x="442" y="197" class="col-m">&lt;M&gt;</text>
+  </g>
+  <!-- TABLE: Iuran_Share (x=2160, y=1080, w=480, h=72) -->
+  <g transform="translate(2160, 1080)" filter="url(#shadow)">
+    <rect width="480" height="72" class="tbl-bg"/>
+    <rect width="480" height="38" class="tbl-header-assoc"/>
+    <text x="240" y="21" class="tbl-title">Iuran_Share</text>
+    <line x1="0" y1="38" x2="480" y2="38" stroke="#334155" stroke-width="1.8"/>
+    <line x1="62" y1="38" x2="62" y2="72" class="tbl-divider"/>
+    <text x="72" y="57" class="col-name">status</text>
+    <text x="259" y="57" class="col-type">VarChar(10)</text>
+    <text x="442" y="57" class="col-m">&lt;M&gt;</text>
+  </g>
+
+  <!-- RELATIONSHIPS -->
+  <line x1="285" y1="560" x2="285" y2="240" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="242.5" y="389.0" width="85.0" height="22" class="rel-badge"/>
+  <text x="285" y="400.5" class="rel-text">bergabung</text>
+  <line x1="730" y1="190" x2="500" y2="190" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-one-end)"/>
+  <rect x="558.5" y="179.0" width="113.0" height="22" class="rel-badge"/>
+  <text x="615" y="190.5" class="rel-text">beranggotakan</text>
+  <path d="M 420 560 L 420 462 L 840 462 L 840 352" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="592.0" y="451.0" width="76.0" height="22" class="rel-badge"/>
+  <text x="630" y="462.5" class="rel-text">membuat</text>
+  <line x1="1180" y1="230" x2="1440" y2="230" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1264.0" y="219.0" width="92.0" height="22" class="rel-badge"/>
+  <text x="1310" y="230.5" class="rel-text">menetapkan</text>
+  <line x1="1910" y1="230" x2="2160" y2="230" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1996.0" y="219.0" width="78.0" height="22" class="rel-badge"/>
+  <text x="2035" y="230.5" class="rel-text">menerima</text>
+  <line x1="955" y1="352" x2="955" y2="560" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="916.0" y="445.0" width="78.0" height="22" class="rel-badge"/>
+  <text x="955" y="456.5" class="rel-text">memiliki</text>
+  <line x1="1180" y1="635" x2="1440" y2="635" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1272.0" y="624.0" width="76.0" height="22" class="rel-badge"/>
+  <text x="1310" y="635.5" class="rel-text">merinci</text>
+  <line x1="955" y1="800" x2="955" y2="1140" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="916.0" y="959.0" width="78.0" height="22" class="rel-badge"/>
+  <text x="955" y="970.5" class="rel-text">dibatasi</text>
+  <line x1="1675" y1="716" x2="1675" y2="910" class="rel-line" marker-start="url(#zero-one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1625.5" y="802.0" width="99.0" height="22" class="rel-badge"/>
+  <text x="1675" y="813.5" class="rel-text">mendetilkan</text>
+  <path d="M 1180 745 L 1310 745 L 1310 1005 L 1440 1005" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1250.0" y="864.0" width="120.0" height="22" class="rel-badge"/>
+  <text x="1310" y="875.5" class="rel-text">mengelompokkan</text>
+  <path d="M 1105 560 L 1105 462 L 2400 462 L 2400 560" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1717.5" y="451.0" width="85.0" height="22" class="rel-badge"/>
+  <text x="1760" y="462.5" class="rel-text">menampung</text>
+  <line x1="2400" y1="772" x2="2400" y2="1080" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-one-end)"/>
+  <rect x="2354.0" y="915.0" width="92.0" height="22" class="rel-badge"/>
+  <text x="2400" y="926.5" class="rel-text">dibebankan</text>
+  <line x1="1910" y1="1116" x2="2160" y2="1116" class="rel-line" marker-start="url(#zero-one-start)" marker-end="url(#zero-one-end)"/>
+  <rect x="1996.0" y="1105.0" width="78.0" height="22" class="rel-badge"/>
+  <text x="2035" y="1116.5" class="rel-text">melunasi</text>
+  <path d="M 440 744 L 440 1245 L 730 1245" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="547.0" y="1234.0" width="76.0" height="22" class="rel-badge"/>
+  <text x="585" y="1245.5" class="rel-text">membuat</text>
+  <path d="M 375 744 L 375 1385 L 1575 1385 L 1575 1206" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1281.0" y="1374.0" width="78.0" height="22" class="rel-badge"/>
+  <text x="1320" y="1385.5" class="rel-text">mencatat</text>
+  <path d="M 315 744 L 315 1440 L 1680 1440 L 1680 1206" class="rel-line" marker-start="url(#zero-one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1274.0" y="1429.0" width="92.0" height="22" class="rel-badge"/>
+  <text x="1320" y="1440.5" class="rel-text">menyetujui</text>
+  <path d="M 255 744 L 255 1495 L 1785 1495 L 1785 1206" class="rel-line" marker-start="url(#zero-one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1270.5" y="1484.0" width="99.0" height="22" class="rel-badge"/>
+  <text x="1320" y="1495.5" class="rel-text">membatalkan</text>
+  <path d="M 190 744 L 190 1550 L 2400 1550 L 2400 1152" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1274.0" y="1539.0" width="92.0" height="22" class="rel-badge"/>
+  <text x="1320" y="1550.5" class="rel-text">menanggung</text>
+  <path d="M 120 744 L 120 1605 L 2730 1605 L 2730 665 L 2640 665" class="rel-line" marker-start="url(#one-start)" marker-end="url(#crow-zero-end)"/>
+  <rect x="1423.5" y="1594.0" width="113.0" height="22" class="rel-badge"/>
+  <text x="1480" y="1605.5" class="rel-text">membuat iuran</text>
+</svg>
