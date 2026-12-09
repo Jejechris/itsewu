@@ -1,8 +1,57 @@
-import { NextResponse } from "next/server";
-import { clearSqlLogs, getSqlLogs } from "@/lib/db";
+import { NextRequest, NextResponse } from "next/server";
+import { clearSqlLogs, executeConsoleSql, getSqlLogs } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth";
+import { formatPgError } from "@/lib/pg-error";
 
 export async function GET() {
   return NextResponse.json({ logs: getSqlLogs() });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: "Silakan login dulu." }, { status: 401 });
+    }
+
+    if (process.env.ALLOW_SQL_CONSOLE === "false") {
+      return NextResponse.json(
+        { error: "Konsol SQL dinonaktifkan oleh konfigurasi server." },
+        { status: 403 }
+      );
+    }
+
+    const body = (await req.json()) as { sql?: unknown };
+    const sql = typeof body.sql === "string" ? body.sql.trim() : "";
+    if (!sql) {
+      return NextResponse.json(
+        { error: "Masukkan perintah SQL terlebih dahulu." },
+        { status: 400 }
+      );
+    }
+
+    const result = await executeConsoleSql(sql);
+    return NextResponse.json({ ok: true, ...result });
+  } catch (err) {
+    const formatted = formatPgError(err);
+    const pgErr = err as {
+      code?: string;
+      constraint?: string;
+      detail?: string;
+      message?: string;
+    };
+    return NextResponse.json(
+      {
+        ok: false,
+        error: formatted.message,
+        rawError: pgErr?.message || (err instanceof Error ? err.message : String(err)),
+        code: pgErr?.code ?? null,
+        constraint: pgErr?.constraint ?? null,
+        detail: pgErr?.detail ?? null,
+      },
+      { status: 400 }
+    );
+  }
 }
 
 export async function DELETE() {

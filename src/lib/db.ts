@@ -197,3 +197,83 @@ export async function withTransaction<T>(
     client.release();
   }
 }
+
+export interface ConsoleStatementResult {
+  command: string;
+  rowCount: number | null;
+  fields: string[];
+  rows: Record<string, unknown>[];
+}
+
+export interface ConsoleSqlResponse {
+  durationMs: number;
+  mutated: boolean;
+  statements: ConsoleStatementResult[];
+}
+
+function normalizeQueryResult(res: QueryResult): ConsoleStatementResult {
+  return {
+    command: res.command || "SQL",
+    rowCount: res.rowCount ?? null,
+    fields: Array.isArray(res.fields) ? res.fields.map((f) => f.name) : [],
+    rows: Array.isArray(res.rows) ? (res.rows as Record<string, unknown>[]) : [],
+  };
+}
+
+export async function executeConsoleSql(sql: string): Promise<ConsoleSqlResponse> {
+  const trimmed = sql.trim();
+  const client: PoolClient = await pool.connect();
+  const start = performance.now();
+
+  try {
+    const raw = await client.query(trimmed);
+    const list = Array.isArray(raw) ? raw : [raw];
+    const statements = list.map(normalizeQueryResult);
+
+    // Ensure an unclosed BEGIN in user-typed SQL never leaks an open transaction back to the pool
+    if (/\bBEGIN\b/i.test(trimmed) && !/\b(COMMIT|END|ROLLBACK)\b/i.test(trimmed)) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    const durationMs = Math.round((performance.now() - start) * 10) / 10;
+    const totalRows = statements.reduce(
+      (acc, st) => acc + (st.rows.length > 0 ? st.rows.length : st.rowCount ?? 0),
+      0
+    );
+    const mutated =
+      statements.some((st) =>
+        ["INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP", "TRUNCATE"].includes(
+          st.command.toUpperCase()
+        )
+      ) && !/\bROLLBACK\b/i.test(trimmed);
+
+    pushLog({
+      label: "[CONSOLE] Simulasi SQL",
+      sql: cleanSql(trimmed),
+      params: [],
+      durationMs,
+      rowCount: totalRows,
+      status: "OK",
+    });
+
+    return { durationMs, mutated, statements };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    const durationMs = Math.round((performance.now() - start) * 10) / 10;
+    const message = err instanceof Error ? err.message : String(err);
+
+    pushLog({
+      label: "[CONSOLE] Simulasi SQL",
+      sql: cleanSql(trimmed),
+      params: [],
+      durationMs,
+      rowCount: null,
+      status: "ERROR",
+      error: message,
+    });
+
+    throw err;
+  } finally {
+    client.release();
+  }
+}

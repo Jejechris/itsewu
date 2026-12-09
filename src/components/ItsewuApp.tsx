@@ -1280,11 +1280,16 @@ export function ItsewuApp() {
         <SqlInspector
           open={sqlOpen}
           logs={sqlLogs}
+          workspace={activeWorkspace}
           onClose={() => setSqlOpen(false)}
           onRefresh={fetchSqlLogs}
           onClear={async () => {
             await fetch("/api/sql-logs", { method: "DELETE" });
             setSqlLogs([]);
+          }}
+          onDatabaseMutated={async () => {
+            await loadSession();
+            await loadWorkspaceData();
           }}
         />
 
