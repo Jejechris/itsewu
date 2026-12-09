@@ -13,12 +13,13 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
 } from "lucide-react";
 import type { SqlLogItem, WorkspaceInfo } from "@/types/itsewu";
 import { SlideOverSheet } from "./ui/SlideOverSheet";
+import { SqlResultView, type ConsoleResultState } from "./SqlResultView";
 
 interface SqlInspectorProps {
   open: boolean;
@@ -28,29 +29,11 @@ interface SqlInspectorProps {
   onRefresh: () => void;
   onClear: () => void;
   onDatabaseMutated?: () => Promise<void>;
+  onStartTour?: () => void;
 }
 
 type InspectorTab = "flow" | "console" | "logs";
 type LogFilter = "all" | "tx" | "error";
-
-interface StatementResult {
-  command: string;
-  rowCount: number | null;
-  fields: string[];
-  rows: Record<string, unknown>[];
-}
-
-interface ConsoleResultState {
-  ok: boolean;
-  durationMs?: number;
-  mutated?: boolean;
-  statements?: StatementResult[];
-  error?: string;
-  rawError?: string;
-  code?: string | null;
-  constraint?: string | null;
-  detail?: string | null;
-}
 
 interface FlowStepDef {
   id: string;
@@ -240,133 +223,6 @@ WHERE w.nama = 'Keuangan Pribadi Jesen';`,
   },
 ];
 
-function formatCellValue(val: unknown): string {
-  if (val === null || val === undefined) return "NULL";
-  if (typeof val === "object") return JSON.stringify(val);
-  return String(val);
-}
-
-function SqlResultView({
-  result,
-  expectError = false,
-}: {
-  result: ConsoleResultState;
-  expectError?: boolean;
-}) {
-  if (result.ok) {
-    return (
-      <div className="space-y-2.5">
-        <div className="p-2.5 rounded-xl bg-[var(--status-positive-bg)] border border-[var(--status-positive-border)] text-[var(--status-positive)] text-xs flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            {result.mutated
-              ? "Berhasil dieksekusi & UI aplikasi sudah diperbarui."
-              : "Query berhasil dieksekusi."}
-          </span>
-          {result.durationMs !== undefined && (
-            <span className="font-mono text-[11px] tabular-nums shrink-0">
-              {result.durationMs} ms
-            </span>
-          )}
-        </div>
-
-        {(result.statements ?? []).map((st, idx) => (
-          <div
-            key={idx}
-            className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden"
-          >
-            <div className="px-3 py-1.5 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] font-mono">
-              <span className="font-semibold text-[var(--ink-primary)]">{st.command}</span>
-              <span className="text-[var(--ink-muted)] tabular-nums">
-                {st.rows.length > 0
-                  ? `${st.rows.length} baris hasil`
-                  : st.rowCount !== null
-                  ? `${st.rowCount} baris terpengaruh`
-                  : "OK"}
-              </span>
-            </div>
-
-            {st.rows.length > 0 && st.fields.length > 0 && (
-              <div className="max-h-60 overflow-auto">
-                <table className="w-full text-left border-collapse text-[11px] font-mono">
-                  <thead className="sticky top-0 bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
-                    <tr>
-                      {st.fields.map((col) => (
-                        <th
-                          key={col}
-                          className="px-2.5 py-1.5 font-semibold border-b border-[var(--border-default)] whitespace-nowrap"
-                        >
-                          {col}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {st.rows.map((row, rIdx) => (
-                      <tr
-                        key={rIdx}
-                        className="border-b border-[var(--border-subtle)] last:border-none hover:bg-[var(--bg-canvas)]"
-                      >
-                        {st.fields.map((col) => (
-                          <td
-                            key={col}
-                            className="px-2.5 py-1.5 text-[var(--ink-primary)] whitespace-nowrap max-w-[220px] truncate"
-                            title={formatCellValue(row[col])}
-                          >
-                            {formatCellValue(row[col])}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-        expectError
-          ? "bg-[var(--status-positive-bg)] border-[var(--status-positive-border)] text-[var(--status-positive)]"
-          : "bg-[var(--status-danger-bg)] border-[var(--status-danger-border)] text-[var(--status-danger)]"
-      }`}
-    >
-      <div className="flex items-start gap-2 font-semibold">
-        {expectError ? (
-          <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-        ) : (
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-        )}
-        <span>
-          {expectError
-            ? `PASS (Constraint Bekerja): ${result.error || "Data ilegal ditolak PostgreSQL."}`
-            : result.error || "Query ditolak PostgreSQL."}
-        </span>
-      </div>
-      {(result.code || result.constraint) && (
-        <div className="font-mono text-[11px] opacity-90">
-          {result.code ? `SQLSTATE: ${result.code}` : ""}
-          {result.code && result.constraint ? " · " : ""}
-          {result.constraint ? `Constraint: ${result.constraint}` : ""}
-        </div>
-      )}
-      {result.rawError && (
-        <pre className="font-mono text-[11px] whitespace-pre-wrap break-all bg-[var(--bg-surface)]/80 text-[var(--ink-primary)] p-2 rounded-lg border border-[var(--border-subtle)]">
-          {result.rawError}
-        </pre>
-      )}
-      {result.detail && (
-        <div className="font-mono text-[11px] opacity-90">DETAIL: {result.detail}</div>
-      )}
-    </div>
-  );
-}
-
 export function SqlInspector({
   open,
   logs,
@@ -375,6 +231,7 @@ export function SqlInspector({
   onRefresh,
   onClear,
   onDatabaseMutated,
+  onStartTour,
 }: SqlInspectorProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>("flow");
   const [filter, setFilter] = useState<LogFilter>("all");
@@ -655,6 +512,19 @@ export function SqlInspector({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {onStartTour && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onStartTour();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold hover:opacity-90 transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      Tur Live UI
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={resettingDemo}

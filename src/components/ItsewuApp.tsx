@@ -24,6 +24,7 @@ import {
   Mic,
   Search,
   Moon,
+  Play,
   Sun,
   Wallet,
 } from "lucide-react";
@@ -50,6 +51,7 @@ import { GoalsIuranTab } from "./GoalsIuranTab";
 import { ReportsTab } from "./ReportsTab";
 import { MoreMenuTab } from "./MoreMenuTab";
 import { SqlInspector } from "./SqlInspector";
+import { SqlTourOverlay, type TourTabKey } from "./SqlTourOverlay";
 import { QuickTransactionDrawer } from "./QuickTransactionDrawer";
 import { VoiceQuickAddSheet } from "./VoiceQuickAddSheet";
 import { WorkspaceSwitcherModal } from "./WorkspaceSwitcherModal";
@@ -89,6 +91,7 @@ export function ItsewuApp() {
   // UI chrome states
   const [privacyMode, setPrivacyMode] = useState(false);
   const [sqlOpen, setSqlOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [prefillTrx, setPrefillTrx] = useState<Partial<ParsedFinancialIntent> | null>(null);
@@ -357,6 +360,53 @@ export function ItsewuApp() {
     setMobileWsSheetOpen(false);
   }
 
+  async function handleTourLoginDemo() {
+    await fetch("/api/auth/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "senna@its.ac.id", password: "demo123" }),
+    });
+    await loadSession();
+  }
+
+  async function handleTourNavigate(target: {
+    workspaceName?: string;
+    tab?: TourTabKey;
+  }) {
+    if (target.workspaceName) {
+      let wsMatch = workspaces.find((w) => w.nama === target.workspaceName);
+      if (!wsMatch) {
+        const res = await fetch("/api/auth/session");
+        const data = await res.json();
+        const freshList: WorkspaceInfo[] = data.workspaces ?? [];
+        wsMatch = freshList.find((w) => w.nama === target.workspaceName);
+      }
+      if (wsMatch) {
+        setActiveWsId(wsMatch.workspace_id);
+        setFilters({ q: "", categoryId: "", tipe: "", status: "", from: "", to: "" });
+      }
+    }
+    if (target.tab) {
+      setActiveTab(target.tab);
+    }
+  }
+
+  const tourOverlayNode = (
+    <SqlTourOverlay
+      open={tourOpen}
+      isAuthenticated={Boolean(user && activeWorkspace)}
+      workspaces={workspaces}
+      onClose={() => setTourOpen(false)}
+      onLoginDemo={handleTourLoginDemo}
+      onLogoutToLogin={handleLogout}
+      onNavigateUi={handleTourNavigate}
+      onDatabaseMutated={async () => {
+        await loadSession();
+        await loadWorkspaceData();
+      }}
+    />
+  );
+
   if (booting) {
     return (
       <div className="min-h-[100dvh] bg-[var(--bg-canvas)] flex items-center justify-center p-6">
@@ -372,7 +422,12 @@ export function ItsewuApp() {
   if (!user || !activeWorkspace) {
     return (
       <MotionConfig reducedMotion="user">
-        <AuthGate demoUsers={demoUsers} onAuthenticated={loadSession} />
+        <AuthGate
+          demoUsers={demoUsers}
+          onAuthenticated={loadSession}
+          onOpenSimulation={() => setTourOpen(true)}
+        />
+        {tourOverlayNode}
       </MotionConfig>
     );
   }
@@ -731,8 +786,18 @@ export function ItsewuApp() {
                 </div>
               </motion.button>
 
-              {/* Mobile Right: Minimalist Ghost SQL Button Only */}
-              <div className="lg:hidden flex items-center shrink-0">
+              {/* Mobile Right: Simulasi + SQL Buttons */}
+              <div className="lg:hidden flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTourOpen((v) => !v)}
+                  aria-label="Mode Simulasi UI dan SQL"
+                  title="Mode Simulasi UI + SQL"
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold transition cursor-pointer"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>Simulasi</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -784,6 +849,17 @@ export function ItsewuApp() {
                   className="p-2 rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition cursor-pointer"
                 >
                   {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTourOpen((v) => !v)}
+                  aria-label="Mode Simulasi UI dan SQL"
+                  title="Tur Simulasi Live UI + SQL (Demo Dosen)"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Simulasi</span>
                 </button>
 
                 <button
@@ -1291,7 +1367,10 @@ export function ItsewuApp() {
             await loadSession();
             await loadWorkspaceData();
           }}
+          onStartTour={() => setTourOpen(true)}
         />
+
+        {tourOverlayNode}
 
         {/* Floating ToastStack */}
         <ToastStack toast={toast} onDismiss={() => setToast(null)} />
