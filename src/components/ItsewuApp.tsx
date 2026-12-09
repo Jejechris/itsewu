@@ -1,4 +1,5 @@
 "use client";
+import { announceSimulationReset } from "@/lib/simulation-state";
 import { tourFetch } from "@/lib/sql-tour";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -43,6 +44,7 @@ import type {
 } from "@/types/itsewu";
 import type { ParsedFinancialIntent } from "@/lib/smart-parser";
 import { triggerHaptic } from "@/lib/haptics";
+import { WorkspaceOnboarding } from "./WorkspaceOnboarding";
 import { AuthGate } from "./AuthGate";
 import { OverviewTab } from "./OverviewTab";
 import { TransactionsTab } from "./TransactionsTab";
@@ -82,6 +84,10 @@ function getInitials(name: string) {
 
 export function ItsewuApp() {
   const { pref: themePref, setTheme, toggle: toggleTheme } = useTheme();
+  const sessionVersion = useRef(0);
+  const logoutVersion = useRef(0);
+  const logVersion = useRef(0);
+  const dataVersion = useRef(0);
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<UserInfo | null>(null);
   const [demoUsers, setDemoUsers] = useState<UserInfo[]>([]);
@@ -175,11 +181,12 @@ export function ItsewuApp() {
   }, [accountPopoverOpen]);
 
   const fetchSqlLogs = useCallback(async () => {
+    const version = ++logVersion.current;
     try {
       const res = await tourFetch("/api/sql-logs");
       if (res.ok) {
         const data = await res.json();
-        setSqlLogs(data.logs || []);
+        if (version === logVersion.current) setSqlLogs(data.logs || []);
       }
     } catch {
       // ignore
@@ -196,9 +203,12 @@ export function ItsewuApp() {
   };
 
   const loadSession = useCallback(async () => {
+    const version = ++sessionVersion.current;
     try {
       const res = await tourFetch("/api/auth/session");
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal memuat sesi.");
+      if (version !== sessionVersion.current) return;
       setUser(data.user ?? null);
       setDemoUsers(data.demoUsers ?? []);
       const wsList: WorkspaceInfo[] = data.workspaces ?? [];
@@ -208,7 +218,7 @@ export function ItsewuApp() {
         return wsList[0]?.workspace_id ?? null;
       });
     } finally {
-      setBooting(false);
+      if (version === sessionVersion.current) setBooting(false);
       await fetchSqlLogs();
     }
   }, [fetchSqlLogs]);
@@ -218,6 +228,7 @@ export function ItsewuApp() {
 
   const loadWorkspaceData = useCallback(async () => {
     if (!activeWorkspace) return;
+    const version = ++dataVersion.current;
     setLoadingData(true);
     setLoadError(null);
     try {
@@ -255,6 +266,7 @@ export function ItsewuApp() {
         specRes.json(),
       ]);
 
+      if (version !== dataVersion.current) return;
       setCategories(catData.categories ?? []);
       setBudgets(budData.budgets ?? []);
       setTransactions(trxData.transactions ?? []);
@@ -269,11 +281,12 @@ export function ItsewuApp() {
         setGoals([]);
       }
     } catch (err) {
+      if (version !== dataVersion.current) return;
       const message = err instanceof Error ? err.message : "Gagal memuat data.";
       setLoadError(message);
       notify(message, true);
     } finally {
-      setLoadingData(false);
+      if (version === dataVersion.current) setLoadingData(false);
       await fetchSqlLogs();
     }
   }, [activeWorkspace, filters, fetchSqlLogs, notify]);
@@ -302,11 +315,29 @@ export function ItsewuApp() {
   }
 
   async function handleLogout() {
-    await tourFetch("/api/auth/session", { method: "DELETE" });
-    setUser(null);
-    setWorkspaces([]);
-    setActiveWsId(null);
-    setAccountPopoverOpen(false);
+    ++logoutVersion.current; ++sessionVersion.current; ++dataVersion.current; ++logVersion.current;
+    try {
+      const response = await tourFetch("/api/auth/session", { method: "DELETE" });
+      if (!response.ok) throw new Error("Gagal mengakhiri sesi. Coba lagi.");
+    } finally {
+      setUser(null);
+      setQuickAddOpen(false); setVoiceOpen(false); setSqlOpen(false);
+      setSearchOpen(false); setShowNewOrg(false); setMobileWsSheetOpen(false);
+      setCategories([]); setBudgets([]); setTransactions([]); setGoals([]); setIuran([]); setMembers([]);
+      setReport(null); setLoadError(null); setLoadingData(false); setSqlLogs([]);
+      setActiveTab("overview");
+      setFilters({ q: "", categoryId: "", tipe: "", status: "", from: "", to: "" });
+      setWorkspaces([]);
+      setActiveWsId(null);
+      setAccountPopoverOpen(false);
+    }
+  }
+
+  async function handleDemoReset() {
+    announceSimulationReset();
+    await handleLogout();
+    setToast(null);
+    setTourOpen(true);
   }
 
   async function handleCreateOrg(e: React.FormEvent) {
@@ -407,11 +438,12 @@ export function ItsewuApp() {
       onClose={() => setTourOpen(false)}
       onShowLogin={handleLogout}
       onOpenTransaction={() => { setPrefillTrx(null); setQuickAddOpen(true); }}
-      onLogoutToLogin={handleLogout}
+      onDemoReset={handleDemoReset}
       onNavigateUi={handleTourNavigate}
       onDatabaseMutated={async () => {
+        const version = logoutVersion.current;
         await loadSession();
-        await loadWorkspaceData();
+        if (version === logoutVersion.current) await loadWorkspaceData();
       }}
     />
   );
@@ -428,7 +460,7 @@ export function ItsewuApp() {
     );
   }
 
-  if (!user || !activeWorkspace) {
+  if (!user) {
     return (
       <MotionConfig reducedMotion="user">
         <AuthGate
@@ -437,6 +469,16 @@ export function ItsewuApp() {
           onAuthenticated={loadSession}
           onOpenSimulation={() => setTourOpen(true)}
         />
+        {tourOverlayNode}
+      </MotionConfig>
+    );
+  }
+
+  if (!activeWorkspace) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <WorkspaceOnboarding key={`setup-${user.user_id}`} user={user} onLogout={handleLogout}
+          onCreated={async (id) => { await loadSession(); setActiveWsId(id); setActiveTab("overview"); }} />
         {tourOverlayNode}
       </MotionConfig>
     );
@@ -694,7 +736,8 @@ export function ItsewuApp() {
                     onClick={() => {
                       setAccountPopoverOpen(false);
                       fetchSqlLogs();
-                      setSqlOpen(true);
+                      setTourOpen(false);
+                    setSqlOpen(true);
                     }}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition cursor-pointer"
                   >
@@ -800,7 +843,7 @@ export function ItsewuApp() {
               <div className="lg:hidden flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setTourOpen((v) => !v)}
+                  onClick={() => { setSqlOpen(false); setTourOpen((v) => !v); }}
                   aria-label="Mode Simulasi UI dan SQL"
                   title="Mode Simulasi UI + SQL"
                   className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold transition cursor-pointer"
@@ -812,6 +855,7 @@ export function ItsewuApp() {
                   type="button"
                   onClick={() => {
                     fetchSqlLogs();
+                    setTourOpen(false);
                     setSqlOpen(true);
                   }}
                   aria-label="Buka SQL Inspector"
@@ -863,7 +907,7 @@ export function ItsewuApp() {
 
                 <button
                   type="button"
-                  onClick={() => setTourOpen((v) => !v)}
+                  onClick={() => { setSqlOpen(false); setTourOpen((v) => !v); }}
                   aria-label="Mode Simulasi UI dan SQL"
                   title="Tur Simulasi Live UI + SQL (Demo Dosen)"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 text-xs font-semibold transition cursor-pointer"
@@ -876,6 +920,7 @@ export function ItsewuApp() {
                   type="button"
                   onClick={() => {
                     fetchSqlLogs();
+                    setTourOpen(false);
                     setSqlOpen(true);
                   }}
                   aria-label="Buka SQL Inspector"
@@ -1065,7 +1110,8 @@ export function ItsewuApp() {
                       onOpenNewOrg={() => setShowNewOrg(true)}
                       onOpenSqlInspector={() => {
                         fetchSqlLogs();
-                        setSqlOpen(true);
+                        setTourOpen(false);
+                    setSqlOpen(true);
                       }}
                       onDemoSwitch={handleDemoSwitch}
                       onLogout={handleLogout}
@@ -1374,10 +1420,12 @@ export function ItsewuApp() {
             setSqlLogs([]);
           }}
           onDatabaseMutated={async () => {
+            const version = logoutVersion.current;
             await loadSession();
-            await loadWorkspaceData();
+            if (version === logoutVersion.current) await loadWorkspaceData();
           }}
-          onStartTour={() => setTourOpen(true)}
+          onStartTour={() => { setSqlOpen(false); setTourOpen(true); }}
+          onDemoReset={handleDemoReset}
         />
 
         {/* Floating ToastStack */}

@@ -1,5 +1,6 @@
 "use client";
 
+import { SIMULATION_RESET_EVENT, createSimulationEpoch } from "@/lib/simulation-state";
 import { runTourAction, beginTourTrace, endTourTrace, tourFetch, type TourLog } from "@/lib/sql-tour";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
@@ -35,7 +36,7 @@ interface SqlTourOverlayProps {
   onClose: () => void;
   onShowLogin: () => Promise<void>;
   onOpenTransaction: () => void;
-  onLogoutToLogin: () => Promise<void>;
+  onDemoReset: () => Promise<void>;
   onNavigateUi: (target: {
     workspaceName?: string;
     tab?: TourTabKey;
@@ -89,7 +90,7 @@ export function SqlTourOverlay({
   onClose,
   onShowLogin,
   onOpenTransaction,
-  onLogoutToLogin,
+  onDemoReset,
   onNavigateUi,
   onDatabaseMutated,
 }: SqlTourOverlayProps) {
@@ -104,6 +105,8 @@ export function SqlTourOverlay({
   const abortRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
+  const epoch = useRef(createSimulationEpoch());
+  const resetLock = useRef(false);
   const live = useRef({ onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated });
   live.current = { onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated };
   const [logs, setLogs] = useState<Record<string, TourLog[]>>({});
@@ -111,13 +114,23 @@ export function SqlTourOverlay({
 
   useEffect(() => {
     if (!open) {
+      epoch.current.invalidate();
       abortRef.current = true;
       controllerRef.current?.abort();
-      setAutoPlaying(false);
+      endTourTrace(); busyRef.current = false; setAutoPlaying(false); setRunning(false); setWaiting(false);
     }
   }, [open]);
 
-  useEffect(() => () => { controllerRef.current?.abort(); }, []);
+  useEffect(() => {
+    const clear = () => {
+      epoch.current.invalidate(); abortRef.current = true; controllerRef.current?.abort();
+      endTourTrace(); busyRef.current = false;
+      setStepIdx(0); setResults({}); setLogs({}); setWaiting(false); setRunning(false);
+      setAutoPlaying(false); setMinimized(false); setShowSql(true); setNotice(null);
+    };
+    window.addEventListener(SIMULATION_RESET_EVENT, clear);
+    return () => { epoch.current.invalidate(); controllerRef.current?.abort(); window.removeEventListener(SIMULATION_RESET_EVENT, clear); };
+  }, []);
 
   if (!open) return null;
 
@@ -126,7 +139,8 @@ export function SqlTourOverlay({
   const passedCount = TOUR_STEPS.filter(s => passed(s, results[s.id])).length;
 
   async function runStepAt(index: number, automatic = false): Promise<boolean> {
-    if (busyRef.current) return false;
+    if (busyRef.current || resetLock.current) return false;
+    const generation = epoch.current.current();
     const targetStep = TOUR_STEPS[index];
     if (!targetStep) return false;
     busyRef.current = true;
@@ -144,6 +158,7 @@ export function SqlTourOverlay({
         if (!session.ok || !data.user) throw new Error("Jalankan langkah Login terlebih dahulu.");
         await live.current.onNavigateUi({ workspaceName: targetStep.workspaceName, tab: targetStep.tab });
       }
+      if (!epoch.current.isCurrent(generation) || controller.signal.aborted) return false;
       const interactive = ["login", "insert-tx", "shift-limit", "org-approval", "iuran-lunas"].includes(targetStep.id);
       if (interactive) {
         if (targetStep.id === "insert-tx") live.current.onOpenTransaction();
@@ -158,23 +173,28 @@ export function SqlTourOverlay({
           signal: controller.signal,
         });
         const result = await response.json() as ConsoleResultState;
+        if (!epoch.current.isCurrent(generation)) return false;
         setResults(prev => ({ ...prev, [targetStep.id]: result }));
         if (!passed(targetStep, result)) throw new Error(result.error || "Uji gagal: database tidak menolak nominal sesuai constraint yang diharapkan.");
       } else {
         await live.current.onDatabaseMutated();
       }
+      if (!epoch.current.isCurrent(generation)) return false;
       if (controller.signal.aborted) throw new Error("Simulasi dihentikan.");
       if (!targetStep.expectError) setResults(prev => ({ ...prev, [targetStep.id]: { ok: true, mutated: interactive && targetStep.id !== "login" } }));
       setNotice("Langkah selesai. SQL aktual dan perubahan UI dapat diperiksa sebelum lanjut.");
       return true;
     } catch (error) {
+      if (!epoch.current.isCurrent(generation)) return false;
       setResults(prev => ({ ...prev, [targetStep.id]: { ok: false, error: error instanceof Error ? error.message : "Langkah gagal." } }));
       setNotice("Langkah dihentikan. Periksa pesan di atas lalu coba kembali.");
       return false;
     } finally {
-      const trace = endTourTrace();
-      setLogs(prev => ({ ...prev, [targetStep.id]: trace }));
-      setWaiting(false); setMinimized(false); setRunning(false); busyRef.current = false;
+      if (epoch.current.isCurrent(generation)) {
+        const trace = endTourTrace();
+        setLogs(prev => ({ ...prev, [targetStep.id]: trace }));
+        setWaiting(false); setMinimized(false); setRunning(false); busyRef.current = false;
+      }
     }
   }
 
@@ -182,20 +202,23 @@ export function SqlTourOverlay({
     if (autoPlaying || running) {
       abortRef.current = true; controllerRef.current?.abort(); setAutoPlaying(false); return;
     }
+    const generation = epoch.current.current();
     abortRef.current = false; setAutoPlaying(true);
     const startFrom = passedCount === TOUR_STEPS.length ? 0 : stepIdx;
     let completed = true;
     for (let i = startFrom; i < TOUR_STEPS.length; i++) {
-      if (abortRef.current || !(await runStepAt(i, true))) { completed = false; break; }
+      if (!epoch.current.isCurrent(generation) || abortRef.current || !(await runStepAt(i, true))) { completed = false; break; }
       await new Promise(resolve => setTimeout(resolve, 2200));
     }
+    if (!epoch.current.isCurrent(generation)) return;
     if (completed && !abortRef.current) setNotice("Simulasi selesai. Perubahan terlihat di aplikasi; SQL di setiap langkah berasal dari request aktual.");
     setAutoPlaying(false);
   }
 
   async function handleResetTour() {
-    if (resetting || autoPlaying || running) return;
+    if (resetLock.current || busyRef.current || autoPlaying) return;
     if (!window.confirm("Reset menghapus data database yang terhubung dan mengembalikan seed demo. Lanjutkan?")) return;
+    resetLock.current = true;
     setResetting(true);
     setNotice(null);
     try {
@@ -208,17 +231,17 @@ export function SqlTourOverlay({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "reset-demo" }),
       });
-      if (!res.ok) {
-        setNotice("Gagal mereset database demo.");
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setNotice(data.error || "Gagal mereset database demo.");
         return;
       }
-      setResults({}); setLogs({});
-      setStepIdx(0);
-      await onLogoutToLogin();
+      await onDemoReset();
       setNotice("Data direset ke seed awal & UI kembali ke layar Login.");
     } catch {
       setNotice("Gagal mereset data demo.");
     } finally {
+      resetLock.current = false;
       setResetting(false);
     }
   }
@@ -302,7 +325,7 @@ export function SqlTourOverlay({
                 <button
                   key={s.id}
                   type="button"
-                  disabled={autoPlaying || running}
+                  disabled={autoPlaying || running || resetting}
                   onClick={() => setStepIdx(idx)}
                   title={`${s.stepNumber}. ${s.title}`}
                   className={`h-7 rounded-lg font-mono text-[11px] font-semibold border transition cursor-pointer flex items-center justify-center ${
@@ -393,6 +416,11 @@ export function SqlTourOverlay({
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
+              <button type="button" disabled={resetting || running || autoPlaying}
+                onClick={async () => { window.dispatchEvent(new Event(SIMULATION_RESET_EVENT)); await live.current.onShowLogin(); }}
+                className="px-2 py-1.5 text-[11px] rounded-lg border border-[var(--border-default)] disabled:opacity-40">
+                Mulai ulang alur
+              </button>
               <button
                 type="button"
                 disabled={resetting || autoPlaying || running}
@@ -412,7 +440,7 @@ export function SqlTourOverlay({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={autoPlaying || running}
+                disabled={autoPlaying || running || resetting}
                 onClick={() => void runStepAt(stepIdx)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
@@ -456,7 +484,7 @@ export function SqlTourOverlay({
           </span>
           <button
             type="button"
-            disabled={autoPlaying || running}
+            disabled={autoPlaying || running || resetting}
             onClick={() => void runStepAt(stepIdx)}
             className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
           >

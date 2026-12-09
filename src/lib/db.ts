@@ -307,11 +307,13 @@ export async function resetDemoDatabase(): Promise<{ durationMs: number }> {
   const files = ["01_ddl.sql", "02_seed.sql", "03_views.sql"];
 
   try {
-    for (const file of files) {
-      const fullPath = path.join(process.cwd(), "sql", file);
-      const sqlText = fs.readFileSync(fullPath, "utf8");
-      await client.query(sqlText);
-    }
+    const scripts = files.map(file => fs.readFileSync(path.join(process.cwd(), "sql", file), "utf8")
+      .replace(/^[ \t]*(BEGIN|COMMIT);[ \t]*\r?$/gm, ""));
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(8675309)");
+    for (const script of scripts) await client.query(script);
+    await client.query("COMMIT");
+    clearSqlLogs();
     const durationMs = Math.round((performance.now() - start) * 10) / 10;
     pushLog({
       label: "[RESET] Reset Data Demo",

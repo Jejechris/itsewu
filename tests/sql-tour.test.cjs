@@ -6,7 +6,7 @@ const ts = require('typescript');
 
 function load(file, overrides = {}) {
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
   vm.runInNewContext(code, {
@@ -15,6 +15,7 @@ function load(file, overrides = {}) {
     setTimeout, clearTimeout, AbortController,
     document: { querySelector: () => null, getElementById: () => null },
     fetch: (...args) => overrides.fetch(...args),
+    ...overrides.__globals,
   }, { filename: file });
   return exports;
 }
@@ -129,4 +130,262 @@ test('late response from an old step cannot contaminate the next step trace', as
   release();
   await oldRequest;
   assert.equal(ui.endTourTrace().length, 0);
+});
+
+const setup = load('src/lib/workspace-setup.ts');
+
+test('registration creates an account and session, with no implicit workspace', async () => {
+  const queries = [], sessions = [];
+  const route = load('src/app/api/auth/register/route.ts', {
+    '@/lib/db': { withTransaction: async (_, run) => run({ query: async (sql) => {
+      queries.push(sql); return { rows: [{ user_id: 42, nama: 'Siswa Baru', email: 'baru@example.test' }] };
+    } }) },
+    '@/lib/auth': { setSessionCookie: async id => sessions.push(id) },
+    '@/lib/pg-error': { formatPgError: err => ({ message: err.message, status: 400 }) },
+    bcryptjs: { hash: async () => 'hashed' },
+  });
+  const response = await route.POST(new Request('https://example.test/api/auth/register', {
+    method: 'POST', body: JSON.stringify({ nama: 'Siswa Baru', email: 'baru@example.test', password: 'abcd' }),
+  }));
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).needsWorkspace, true);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /INSERT INTO users/);
+  assert.equal(sessions[0], 42);
+});
+
+function workspaceRoute({ existing = false, user = true } = {}) {
+  const queries = [];
+  const route = load('src/app/api/workspaces/route.ts', {
+    '@/lib/workspace-setup': setup,
+    '@/lib/db': {
+      withSqlTrace: fn => fn,
+      withTransaction: async (_, run) => run({ query: async (sql, params) => {
+        queries.push({ sql, params });
+        if (/CANNOT_MATCH/.test(sql)) throw new Error('unexpected');
+        if (/SELECT w.workspace_id/.test(sql)) return { rows: existing ? [{ workspace_id: 99 }] : [] };
+        if (/INSERT INTO workspaces/.test(sql)) return { rows: [{ workspace_id: 22, nama: params[0], tipe: params[1] }] };
+        if (/INSERT INTO categories/.test(sql)) return { rows: [{ category_id: queries.length }] };
+        return { rows: [] };
+      } }),
+    },
+    '@/lib/auth': { getSessionUser: async () => user ? { user_id: 42 } : null },
+    '@/lib/pg-error': { formatPgError: err => ({ message: err.message, status: 400 }) },
+  });
+  return { route, queries };
+}
+function postWorkspace(route, body) {
+  return route.POST(new Request('https://example.test/api/workspaces', { method: 'POST', body: JSON.stringify(body) }));
+}
+
+test('personal setup creates selected workspace, admin membership and starter categories without fake balances', async () => {
+  const { route, queries } = workspaceRoute();
+  const response = await postWorkspace(route, { tipe: 'PERSONAL', nama: 'Uang Saku', mode_anggota: 'AJUKAN', iuran_aktif: true, starter_categories: true, onboarding: true });
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).workspace.tipe, 'PERSONAL');
+  const insert = queries.find(q => /INSERT INTO workspaces/.test(q.sql));
+  assert.equal(insert.params[2], null);
+  assert.equal(insert.params[3], false);
+  assert.equal(queries.filter(q => /INSERT INTO categories/.test(q.sql)).length, 4);
+  assert.equal(queries.filter(q => /INSERT INTO workspace_members/.test(q.sql)).length, 1);
+  assert.equal(queries.some(q => /INSERT INTO (transactions|budgets)/.test(q.sql)), false);
+});
+
+test('organization setup respects member mode, dues and empty-category choice', async () => {
+  const { route, queries } = workspaceRoute();
+  const response = await postWorkspace(route, { tipe: 'ORGANISASI', nama: 'OSIS', mode_anggota: 'LIHAT', iuran_aktif: true, starter_categories: false });
+  assert.equal(response.status, 201);
+  const insert = queries.find(q => /INSERT INTO workspaces/.test(q.sql));
+  assert.equal(insert.params[2], 'LIHAT');
+  assert.equal(insert.params[3], true);
+  assert.equal(queries.some(q => /INSERT INTO categories/.test(q.sql)), false);
+});
+
+test('onboarding retry resumes existing workspace instead of creating a duplicate', async () => {
+  const { route, queries } = workspaceRoute({ existing: true });
+  const response = await postWorkspace(route, { tipe: 'ORGANISASI', nama: 'OSIS', onboarding: true });
+  assert.equal((await response.json()).workspace.workspace_id, 99);
+  assert.equal(queries.some(q => /INSERT INTO/.test(q.sql)), false);
+  assert.match(queries[0].sql, /pg_advisory_xact_lock/);
+});
+
+test('invalid or unauthenticated setup performs no database writes', async () => {
+  for (const body of [{ nama: '' }, { nama: 'A'.repeat(101) }, { nama: 'OSIS', tipe: 'INVALID' }, { nama: 'OSIS', mode_anggota: 'INVALID' }]) {
+    const { route, queries } = workspaceRoute();
+    assert.equal((await postWorkspace(route, body)).status, 400);
+    assert.equal(queries.length, 0);
+  }
+  const { route, queries } = workspaceRoute({ user: false });
+  assert.equal((await postWorkspace(route, { nama: 'OSIS' })).status, 401);
+  assert.equal(queries.length, 0);
+});
+
+test('reset loads all scripts before mutation and uses one atomic transaction even with CRLF seed files', async () => {
+  const queries = [], reads = [];
+  class Pool {
+    async connect() { return { query: async sql => { queries.push(sql); }, release() {} }; }
+  }
+  const db = load('src/lib/db.ts', {
+    pg: { Pool },
+    fs: { readFileSync: file => { reads.push(file); return reads.length === 2 ? 'BEGIN;\r\nSEED;\r\nCOMMIT;\r\n' : 'SCHEMA;'; } },
+  });
+  await db.resetDemoDatabase();
+  assert.equal(reads.length, 3);
+  assert.equal(queries[0], 'BEGIN');
+  assert.match(queries[1], /advisory/);
+  assert.equal(queries.at(-1), 'COMMIT');
+  assert.equal(queries.slice(2, -1).some(sql => /BEGIN;|COMMIT;/.test(sql)), false);
+});
+
+test('failed seed rolls back database reset and never commits a partial schema', async () => {
+  const queries = [];
+  let released = false;
+  class Pool { async connect() { return { query: async sql => { queries.push(sql); if (sql === 'BROKEN;') throw new Error('seed failed'); }, release() { released = true; } }; } }
+  const db = load('src/lib/db.ts', { pg: { Pool }, fs: { readFileSync: () => 'BROKEN;' } });
+  await assert.rejects(db.resetDemoDatabase(), /seed failed/);
+  assert.equal(queries.at(-1), 'ROLLBACK');
+  assert.equal(queries.includes('COMMIT'), false);
+  assert.equal(released, true);
+});
+
+function hookHarness() {
+  const slots = [], effects = [];
+  let cursor = 0;
+  const react = {
+    useState: initial => {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
+      return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
+    },
+    useRef: initial => { const i = cursor++; return slots[i] ?? (slots[i] = { current: initial }); },
+    useMemo: (fn, deps) => {
+      const i = cursor++;
+      if (!slots[i] || deps.some((d, j) => !Object.is(d, slots[i].deps[j]))) slots[i] = { value: fn(), deps };
+      return slots[i].value;
+    },
+    useEffect: (fn, deps) => {
+      const i = cursor++;
+      if (!slots[i] || deps.some((d, j) => !Object.is(d, slots[i].deps[j]))) {
+        slots[i]?.cleanup?.();
+        slots[i] = { deps };
+        effects.push(() => { slots[i].cleanup = fn(); });
+      }
+    },
+  };
+  return { react, render: (Component, props) => { cursor = 0; const tree = Component(props); while (effects.length) effects.shift()(); return tree; } };
+}
+function nodes(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  return [tree, ...nodes(tree.props?.children)];
+}
+function label(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node !== 'object') return String(node);
+  if (Array.isArray(node)) return node.map(label).join('');
+  return label(node.props?.children);
+}
+
+test('reset from step three resets both simulation panels to step one', async () => {
+  const harnesses = [hookHarness(), hookHarness()];
+  const target = new EventTarget();
+  const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
+  const common = {
+    '@/lib/simulation-state': state,
+    '@/lib/sql-tour': { endTourTrace() {}, beginTourTrace() {} },
+    './SqlResultView': { SqlResultView: () => null },
+    './ui/SlideOverSheet': { SlideOverSheet: 'section' },
+    '@/lib/format': { formatRupiah: String },
+    __globals: { window: target, Event },
+  };
+  const overlay = load('src/components/SqlTourOverlay.tsx', { ...common, react: harnesses[0].react }).SqlTourOverlay;
+  const inspector = load('src/components/SqlInspector.tsx', { ...common, react: harnesses[1].react }).SqlInspector;
+  const props = { open: true, logs: [], workspaces: [], onClose() {}, onRefresh() {}, onClear() {} };
+  let tourTree = harnesses[0].render(overlay, props);
+  const third = nodes(tourTree).find(n => n.type === 'button' && n.props.title?.startsWith('3.'));
+  third.props.onClick();
+  tourTree = harnesses[0].render(overlay, props);
+  assert.match(label(tourTree), /Langkah 3\/9/);
+  let inspectorTree = harnesses[1].render(inspector, props);
+  const thirdFlow = nodes(inspectorTree).find(n => n.type === 'button' && label(n).includes('#3'));
+  thirdFlow.props.onClick();
+  inspectorTree = harnesses[1].render(inspector, props);
+  assert.match(label(inspectorTree), /Langkah 3\/8/);
+  state.announceSimulationReset();
+  assert.match(label(harnesses[0].render(overlay, props)), /Langkah 1\/9/);
+  assert.match(label(harnesses[1].render(inspector, props)), /Langkah 1\/8/);
+});
+
+test('a delayed response cannot publish results after the simulation was reset', async () => {
+  const epoch = load('src/lib/simulation-state.ts').createSimulationEpoch();
+  const old = epoch.current();
+  let release;
+  let result = 'step 3';
+  const request = new Promise(r => { release = r; }).then(() => { if (epoch.isCurrent(old)) result = 'late result'; });
+  epoch.invalidate(); result = 'step 1';
+  release(); await request;
+  assert.equal(result, 'step 1');
+});
+
+test('new user chooses and reviews workspace before any API call; double confirmation creates once', async () => {
+  const harness = hookHarness();
+  const calls = [], opened = [];
+  let release;
+  const Component = load('src/components/WorkspaceOnboarding.tsx', {
+    react: harness.react,
+    '@/lib/workspace-setup': setup,
+    '@/lib/sql-tour': { tourFetch: async (_, init) => {
+      calls.push(JSON.parse(init.body));
+      await new Promise(r => { release = r; });
+      return Response.json({ workspace: { workspace_id: 27 } }, { status: 201 });
+    } },
+  }).WorkspaceOnboarding;
+  const props = { user: { user_id: 42, nama: 'Siswa Baru' }, onCreated: async id => opened.push(id), onLogout() {} };
+  const render = () => harness.render(Component, props);
+  let tree = render();
+  assert.equal(nodes(tree).find(n => n.type === 'button' && n.props.type === 'submit').props.disabled, true);
+  nodes(tree).find(n => n.type === 'input' && n.props.value === 'PERSONAL').props.onChange();
+  tree = render();
+  await nodes(tree).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  tree = render();
+  nodes(tree).find(n => n.type === 'input' && n.props.maxLength === 100).props.onChange({ target: { value: 'Uang Saku Sekolah' } });
+  tree = render();
+  await nodes(tree).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  tree = render();
+  assert.equal(calls.length, 0);
+  assert.match(label(tree), /Uang Saku Sekolah/);
+  assert.match(label(tree), /Saldo dimulai dari Rp0/);
+  const submit = nodes(tree).find(n => n.type === 'form').props.onSubmit;
+  const saving = submit({ preventDefault() {} });
+  await submit({ preventDefault() {} });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].tipe, 'PERSONAL');
+  release(); await saving;
+  assert.equal(opened[0], 27);
+});
+
+test('inspector ignores an actual in-flight step response after a reset event', async () => {
+  const harness = hookHarness();
+  const target = new EventTarget();
+  const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
+  let release;
+  const Component = load('src/components/SqlInspector.tsx', {
+    react: harness.react,
+    '@/lib/simulation-state': state,
+    './SqlResultView': { SqlResultView: 'result-view' },
+    './ui/SlideOverSheet': { SlideOverSheet: 'section' },
+    '@/lib/format': { formatRupiah: String },
+    __globals: { window: target, Event },
+    fetch: async () => { await new Promise(r => { release = r; }); return Response.json({ ok: true, mutated: false }); },
+  }).SqlInspector;
+  const props = { open: true, logs: [], onRefresh() {}, onClose() {} };
+  let tree = harness.render(Component, props);
+  nodes(tree).find(n => n.type === 'button' && label(n).includes('#3')).props.onClick();
+  tree = harness.render(Component, props);
+  const request = nodes(tree).find(n => n.type === 'button' && label(n).includes('Jalankan Langkah Ini')).props.onClick();
+  state.announceSimulationReset();
+  release(); await request;
+  tree = harness.render(Component, props);
+  assert.match(label(tree), /Langkah 1\/8/);
+  assert.equal(nodes(tree).some(n => n.type === 'result-view'), false);
 });

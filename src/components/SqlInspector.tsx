@@ -1,4 +1,5 @@
 "use client";
+import { SIMULATION_RESET_EVENT, createSimulationEpoch } from "@/lib/simulation-state";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -30,6 +31,7 @@ interface SqlInspectorProps {
   onClear: () => void;
   onDatabaseMutated?: () => Promise<void>;
   onStartTour?: () => void;
+  onDemoReset?: () => Promise<void>;
 }
 
 type InspectorTab = "flow" | "console" | "logs";
@@ -232,6 +234,7 @@ export function SqlInspector({
   onClear,
   onDatabaseMutated,
   onStartTour,
+  onDemoReset,
 }: SqlInspectorProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>("flow");
   const [filter, setFilter] = useState<LogFilter>("all");
@@ -245,6 +248,10 @@ export function SqlInspector({
   const [resettingDemo, setResettingDemo] = useState(false);
   const [flowNotice, setFlowNotice] = useState<string | null>(null);
   const autoAbortRef = useRef(false);
+  const epoch = useRef(createSimulationEpoch());
+  const requestRef = useRef<AbortController | null>(null);
+  const busy = useRef(false);
+  const resetLock = useRef(false);
 
   // Interactive Freeform SQL Console state
   const [sqlInput, setSqlInput] = useState(
@@ -255,10 +262,23 @@ export function SqlInspector({
 
   useEffect(() => {
     if (!open) {
+      epoch.current.invalidate();
       autoAbortRef.current = true;
-      setAutoPlaying(false);
+      requestRef.current?.abort(); busy.current = false;
+      setAutoPlaying(false); setRunningStepId(null); setRunning(false);
     }
   }, [open]);
+
+  useEffect(() => {
+    const clear = () => {
+      epoch.current.invalidate(); autoAbortRef.current = true; requestRef.current?.abort(); busy.current = false;
+      setSelectedStepId(FLOW_STEPS[0].id); setStepResults({}); setConsoleResult(null);
+      setRunningStepId(null); setRunning(false); setAutoPlaying(false); setFlowNotice(null);
+      setActiveTab("flow");
+    };
+    window.addEventListener(SIMULATION_RESET_EVENT, clear);
+    return () => { epoch.current.invalidate(); requestRef.current?.abort(); window.removeEventListener(SIMULATION_RESET_EVENT, clear); };
+  }, []);
 
   const presets = useMemo(() => {
     const wsId = workspace?.workspace_id ?? 1;
@@ -301,7 +321,7 @@ export function SqlInspector({
   const completedCount = FLOW_STEPS.filter((s) => {
     const res = stepResults[s.id];
     if (!res) return false;
-    return s.expectError ? !res.ok : res.ok;
+    return s.expectError ? !res.ok && res.code === "23514" && res.constraint === "chk_transactions_amount_pos" : res.ok;
   }).length;
 
   async function handleCopy(item: SqlLogItem) {
@@ -321,11 +341,16 @@ export function SqlInspector({
   }
 
   async function executeStep(step: FlowStepDef): Promise<boolean> {
+    if (busy.current || resetLock.current) return false;
+    busy.current = true;
+    const generation = epoch.current.current();
+    const controller = new AbortController(); requestRef.current = controller;
     setSelectedStepId(step.id);
     setRunningStepId(step.id);
     setFlowNotice(null);
     try {
       const res = await fetch("/api/sql-logs", {
+        signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -334,13 +359,15 @@ export function SqlInspector({
         }),
       });
       const data = (await res.json()) as ConsoleResultState;
+      if (!epoch.current.isCurrent(generation)) return false;
       setStepResults((prev) => ({ ...prev, [step.id]: data }));
       onRefresh();
       if (data.ok && data.mutated && onDatabaseMutated) {
         await onDatabaseMutated();
       }
-      return step.expectError ? !data.ok : data.ok;
+      return step.expectError ? !data.ok && data.code === "23514" && data.constraint === "chk_transactions_amount_pos" : data.ok;
     } catch (err) {
+      if (!epoch.current.isCurrent(generation)) return false;
       setStepResults((prev) => ({
         ...prev,
         [step.id]: {
@@ -350,17 +377,20 @@ export function SqlInspector({
       }));
       return false;
     } finally {
-      setRunningStepId(null);
+      if (epoch.current.isCurrent(generation)) { setRunningStepId(null); busy.current = false; }
     }
   }
 
   async function handleAutoPlayFlow() {
     if (autoPlaying) {
       autoAbortRef.current = true;
+      requestRef.current?.abort();
       setAutoPlaying(false);
       return;
     }
 
+    if (busy.current || resetLock.current) return;
+    const generation = epoch.current.current();
     autoAbortRef.current = false;
     setAutoPlaying(true);
     setFlowNotice(null);
@@ -373,16 +403,17 @@ export function SqlInspector({
       startIdx === FLOW_STEPS.length - 1 && stepResults[FLOW_STEPS[startIdx].id] ? 0 : startIdx;
 
     for (let i = startFrom; i < FLOW_STEPS.length; i++) {
-      if (autoAbortRef.current) break;
+      if (!epoch.current.isCurrent(generation) || autoAbortRef.current) break;
       const step = FLOW_STEPS[i];
-      await executeStep(step);
-      if (autoAbortRef.current) break;
+      if (!(await executeStep(step))) { autoAbortRef.current = true; break; }
+      if (!epoch.current.isCurrent(generation) || autoAbortRef.current) break;
 
       if (i < FLOW_STEPS.length - 1) {
         await new Promise((resolve) => setTimeout(resolve, 1300));
       }
     }
 
+    if (!epoch.current.isCurrent(generation)) return;
     if (!autoAbortRef.current) {
       setFlowNotice(
         "Seluruh alur SQL (Login -> Transaksi -> ACID -> Organisasi -> Iuran -> Constraint) selesai dijalankan."
@@ -392,7 +423,9 @@ export function SqlInspector({
   }
 
   async function handleResetDemo() {
-    if (resettingDemo || autoPlaying) return;
+    if (resetLock.current || busy.current || autoPlaying) return;
+    if (!window.confirm("Reset menghapus data database yang terhubung dan mengembalikan seed demo. Lanjutkan?")) return;
+    resetLock.current = true;
     setResettingDemo(true);
     setFlowNotice(null);
     try {
@@ -406,44 +439,45 @@ export function SqlInspector({
         setFlowNotice(data.error || "Gagal mereset data demo.");
         return;
       }
-      setStepResults({});
-      setConsoleResult(null);
-      setSelectedStepId(FLOW_STEPS[0].id);
-      onRefresh();
-      if (onDatabaseMutated) {
-        await onDatabaseMutated();
-      }
+      if (onDemoReset) await onDemoReset();
+      else window.dispatchEvent(new Event(SIMULATION_RESET_EVENT));
       setFlowNotice("Database dikembalikan ke kondisi awal seed (siap simulasi ulang).");
     } catch {
       setFlowNotice("Gagal mereset data demo.");
     } finally {
-      setResettingDemo(false);
+      resetLock.current = false; setResettingDemo(false);
     }
   }
 
   async function handleRunSql() {
-    if (!sqlInput.trim() || running) return;
+    if (!sqlInput.trim() || busy.current || resetLock.current || autoPlaying) return;
+    busy.current = true;
+    const generation = epoch.current.current();
+    const controller = new AbortController(); requestRef.current = controller;
     setRunning(true);
     setConsoleResult(null);
     try {
       const res = await fetch("/api/sql-logs", {
+        signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sql: sqlInput }),
       });
       const data = (await res.json()) as ConsoleResultState;
+      if (!epoch.current.isCurrent(generation)) return;
       setConsoleResult(data);
       onRefresh();
       if (data.ok && data.mutated && onDatabaseMutated) {
         await onDatabaseMutated();
       }
     } catch (err) {
+      if (!epoch.current.isCurrent(generation)) return;
       setConsoleResult({
         ok: false,
         error: err instanceof Error ? err.message : "Gagal mengeksekusi SQL.",
       });
     } finally {
-      setRunning(false);
+      if (epoch.current.isCurrent(generation)) { busy.current = false; setRunning(false); }
     }
   }
 
@@ -527,7 +561,7 @@ export function SqlInspector({
                   )}
                   <button
                     type="button"
-                    disabled={resettingDemo}
+                    disabled={resettingDemo || running || runningStepId !== null || autoPlaying}
                     onClick={() => void handleResetDemo()}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--ink-secondary)] transition cursor-pointer disabled:opacity-50"
                   >
@@ -578,13 +612,14 @@ export function SqlInspector({
                   const res = stepResults[s.id];
                   const isCurrent = selectedStepId === s.id;
                   const isRunning = runningStepId === s.id;
-                  const passed = res ? (s.expectError ? !res.ok : res.ok) : false;
-                  const failed = res ? (s.expectError ? res.ok : !res.ok) : false;
+                  const passed = res ? (s.expectError ? !res.ok && res.code === "23514" && res.constraint === "chk_transactions_amount_pos" : res.ok) : false;
+                  const failed = Boolean(res && !passed);
 
                   return (
                     <button
                       key={s.id}
                       type="button"
+                      disabled={autoPlaying || runningStepId !== null || resettingDemo}
                       onClick={() => setSelectedStepId(s.id)}
                       className={`p-2 rounded-xl border text-left transition cursor-pointer ${
                         isCurrent
@@ -649,7 +684,7 @@ export function SqlInspector({
                   </button>
                   <button
                     type="button"
-                    disabled={autoPlaying || runningStepId !== null}
+                    disabled={autoPlaying || runningStepId !== null || running || resettingDemo}
                     onClick={async () => {
                       await executeStep(activeStep);
                     }}
@@ -676,7 +711,7 @@ export function SqlInspector({
               {stepResults[activeStep.id] && (
                 <SqlResultView
                   result={stepResults[activeStep.id]}
-                  expectError={activeStep.expectError}
+                  expectError={Boolean(activeStep.expectError && stepResults[activeStep.id]?.code === "23514" && stepResults[activeStep.id]?.constraint === "chk_transactions_amount_pos")}
                 />
               )}
 
@@ -684,7 +719,7 @@ export function SqlInspector({
               <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
                 <button
                   type="button"
-                  disabled={activeStep.stepNumber === 1}
+                  disabled={activeStep.stepNumber === 1 || autoPlaying || runningStepId !== null || resettingDemo}
                   onClick={() => {
                     const idx = FLOW_STEPS.findIndex((s) => s.id === activeStep.id);
                     if (idx > 0) setSelectedStepId(FLOW_STEPS[idx - 1].id);
@@ -695,7 +730,7 @@ export function SqlInspector({
                 </button>
                 <button
                   type="button"
-                  disabled={activeStep.stepNumber === FLOW_STEPS.length}
+                  disabled={activeStep.stepNumber === FLOW_STEPS.length || autoPlaying || runningStepId !== null || resettingDemo}
                   onClick={() => {
                     const idx = FLOW_STEPS.findIndex((s) => s.id === activeStep.id);
                     if (idx < FLOW_STEPS.length - 1) setSelectedStepId(FLOW_STEPS[idx + 1].id);

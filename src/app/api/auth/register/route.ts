@@ -20,34 +20,15 @@ export async function POST(req: NextRequest) {
 
     const hash = await bcrypt.hash(password, 10);
 
-    // Transaksi atomik: buat user -> buat workspace PERSONAL -> jadikan ADMIN
-    const created = await withTransaction("Registrasi Akun + Workspace Personal", async (tx) => {
-      const uRes = await tx.query<{ user_id: number; nama: string; email: string }>(
+    // Registration creates only the account. Workspace setup is an explicit next step.
+    const created = await withTransaction("Registrasi Akun", async (tx) => {
+      const result = await tx.query<{ user_id: number; nama: string; email: string }>(
         `INSERT INTO users (nama, email, password_hash)
          VALUES ($1, $2, $3)
          RETURNING user_id::int, nama, email`,
-        [nama, email, hash],
-        "Insert akun pengguna baru"
+        [nama, email, hash], "Insert akun pengguna baru"
       );
-      const user = uRes.rows[0];
-
-      const wsRes = await tx.query<{ workspace_id: number }>(
-        `INSERT INTO workspaces (nama, tipe, mode_anggota, iuran_aktif, created_by)
-         VALUES ($1, 'PERSONAL', NULL, FALSE, $2)
-         RETURNING workspace_id::int`,
-        [`Keuangan Pribadi ${nama.split(" ")[0]}`, user.user_id],
-        "Buat workspace PERSONAL otomatis"
-      );
-      const wsId = wsRes.rows[0].workspace_id;
-
-      await tx.query(
-        `INSERT INTO workspace_members (workspace_id, user_id, role)
-         VALUES ($1, $2, 'ADMIN')`,
-        [wsId, user.user_id],
-        "Daftarkan pemilik sebagai ADMIN"
-      );
-
-      return { user, workspaceId: wsId };
+      return { user: result.rows[0], needsWorkspace: true };
     });
 
     await setSessionCookie(created.user.user_id);

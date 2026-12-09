@@ -137,3 +137,15 @@ node --test tests/sql-tour.test.cjs
 npx tsc --noEmit
 npm run build
 ```
+
+
+## 7. Akun Baru & Reset Simulasi
+
+- Registrasi hanya membuat akun. Pengguna tanpa workspace diarahkan ke onboarding, termasuk saat login ulang setelah menutup halaman.
+- Onboarding: pilih **Pribadi / siswa** atau **Organisasi / panitia** → atur nama, akses anggota dan iuran (organisasi), serta kategori awal → tinjau → **Buat workspace & mulai**.
+- Kategori awal bersifat opsional dan tidak menambahkan saldo atau transaksi contoh. Pembuatan workspace, keanggotaan admin, kategori, dan rincian diproses dalam satu transaksi.
+- Permintaan onboarding yang diulang memakai workspace yang sudah berhasil dibuat agar tidak membuat duplikat.
+- **Reset database / Reset Seed** dari kedua panel mengosongkan seluruh progres simulasi, mengakhiri sesi, menutup form lama, dan membuka tur pada langkah 1 di halaman login. Reset memerlukan konfirmasi dan tidak dapat dimulai saat aksi masih berjalan.
+- **Mulai ulang alur** hanya mengulang presentasi dari login; tidak menghapus isi database.
+- Respons lama sesudah reset atau penutupan panel diabaikan. Autoplay berhenti saat langkah gagal.
+- Reset database membaca semua skrip terlebih dahulu, lalu menjalankan DDL, seed, dan view dalam satu transaksi PostgreSQL. Kegagalan melakukan rollback. Berkas SQL disertakan dalam output tracing route Vercel.
