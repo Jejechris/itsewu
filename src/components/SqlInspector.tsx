@@ -487,7 +487,7 @@ export function SqlInspector({
       onClose={onClose}
       maxWidth="xl"
       title="SQL Inspector & Simulasi"
-      subtitle="Simulasi alur SQL end-to-end, konsol injeksi SQL, dan log query PostgreSQL"
+      subtitle="Demo dari nol melalui UI asli, konsol SQL, dan log query PostgreSQL"
     >
       <div className="space-y-4">
         {/* Top Mode Tabs */}
@@ -531,7 +531,16 @@ export function SqlInspector({
         </div>
 
         {/* TAB 1: GUIDED FLOW SIMULATOR */}
-        {activeTab === "flow" && (
+        {activeTab === "flow" && onStartTour && (
+          <section className="rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-6 space-y-4">
+            <span className="text-xs font-semibold text-[var(--accent)]">DEMO DARI NOL · 29 LANGKAH</span>
+            <h2 className="text-xl font-semibold text-[var(--ink-primary)]">Lihat perjalanan data melalui UI asli</h2>
+            <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">Kosongkan data, daftar akun, pilih workspace, lalu jalankan pemasukan, pocket, tabungan, organisasi, pengajuan, persetujuan, dan iuran. Panel SQL mengikuti aksi yang sebenarnya. Autoplay memuat seed kembali di akhir.</p>
+            <p className="text-xs text-[var(--ink-muted)]">Pengosongan meminta konfirmasi admin. Jika demo dihentikan, tombol Muat seed tetap tersedia di panel simulasi.</p>
+            <button type="button" onClick={() => { onClose(); onStartTour(); }} className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold"><Play className="w-4 h-4" /> Buka demo interaktif</button>
+          </section>
+        )}
+        {activeTab === "flow" && !onStartTour && (
           <div className="space-y-4">
             {/* Control Strip */}
             <div className="p-3.5 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-canvas)] space-y-3">
@@ -546,19 +555,7 @@ export function SqlInspector({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {onStartTour && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onStartTour();
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold hover:opacity-90 transition cursor-pointer"
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      Tur Live UI
-                    </button>
-                  )}
+
                   <button
                     type="button"
                     disabled={resettingDemo || running || runningStepId !== null || autoPlaying}

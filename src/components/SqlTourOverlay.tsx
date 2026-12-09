@@ -1,5 +1,6 @@
 "use client";
 
+import { DEMO_STEPS, type DemoStep } from "@/lib/demo-flow";
 import { SIMULATION_RESET_EVENT, createSimulationEpoch } from "@/lib/simulation-state";
 import { runTourAction, beginTourTrace, endTourTrace, tourFetch, type TourLog } from "@/lib/sql-tour";
 import { useEffect, useRef, useState } from "react";
@@ -44,45 +45,13 @@ interface SqlTourOverlayProps {
   onDatabaseMutated: () => Promise<void>;
 }
 
-interface TourStepDef {
-  id: string;
-  stepNumber: number;
-  phase: string;
-  title: string;
-  uiActionLabel: string;
-  explanation: string;
-  workspaceName?: string;
-  tab?: TourTabKey;
-  requiresLogin?: boolean;
-  expectError?: boolean;
-  sql: string;
-}
-
-const TOUR_STEPS: TourStepDef[] = [
-  { id: "login", stepNumber: 1, phase: "Login & Auth", title: "Masuk melalui form login", uiActionLabel: "Isi akun → Masuk ke ruang kerja", explanation: "Form login asli diisi akun demo. Tekan tombol Masuk pada form; setelah autentikasi berhasil dashboard terbuka dan SQL aktual ditampilkan.", sql: "" },
-  { id: "workspaces", stepNumber: 2, phase: "Unified Workspace", title: "Buka workspace personal", uiActionLabel: "Workspace → Keuangan Pribadi Jesen", explanation: "Aplikasi memuat data workspace beserta hak akses melalui API asli. Log berikut berasal dari request halaman ini.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", sql: "" },
-  { id: "cashflow", stepNumber: 3, phase: "3NF & VIEW", title: "Lihat ringkasan saldo", uiActionLabel: "Beranda → Saldo bersih", explanation: "Saldo dihitung dari VIEW, bukan kolom saldo terpisah. Data dimuat ulang melalui API aplikasi untuk memperlihatkan query yang sesungguhnya.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", sql: "" },
-  { id: "insert-tx", stepNumber: 4, phase: "Catat + Composite FK", title: "Catat pengeluaran lewat form", uiActionLabel: "Catat transaksi → Simpan transaksi", explanation: "Form asli dibuka dengan Makan / Kantin ITS / Rp25.000. Periksa atau ubah isian lalu tekan Simpan transaksi. Saldo dan mutasi diperbarui setelah API berhasil.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", sql: "" },
-  { id: "shift-limit", stepNumber: 5, phase: "Transaksi ACID", title: "Geser limit melalui form pocket", uiActionLabel: "Limit pocket → Geser batas", explanation: "Form geser limit asli memindahkan Rp50.000 dari Transportasi ke Hiburan & Nongkrong. Simpan form untuk melihat BEGIN, UPDATE, dan COMMIT aktual.", workspaceName: "Keuangan Pribadi Jesen", tab: "budgets", sql: "" },
-  { id: "org-approval", stepNumber: 6, phase: "Mode Organisasi", title: "Setujui pengajuan anggota", uiActionLabel: "Organisasi → Transaksi → Setujui", explanation: "Workspace berpindah ke Panitia Acara Schematics. Pengajuan PENDING yang tersedia dibuka di detail transaksi asli. Tekan Setujui untuk menampilkan perubahan status dan audit SQL.", workspaceName: "Panitia Acara Schematics", tab: "transactions", sql: "" },
-  { id: "iuran-lunas", stepNumber: 7, phase: "Relasi 1:1 Iuran", title: "Konfirmasi pelunasan iuran", uiActionLabel: "Iuran kas → Ya, tandai lunas", explanation: "Dialog konfirmasi asli dibuka untuk peserta yang belum membayar. Konfirmasikan untuk membuat pemasukan dan menautkannya ke iuran secara atomik.", workspaceName: "Panitia Acara Schematics", tab: "special", sql: "" },
-  { id: "reports", stepNumber: 8, phase: "Laporan", title: "Tinjau hasil di laporan", uiActionLabel: "Organisasi → Laporan", explanation: "Laporan asli menampilkan dampak transaksi dan pelunasan. Query analitik aktual tampil bersama hasil UI.", workspaceName: "Panitia Acara Schematics", tab: "reports", sql: "" },
-  { id: "negative-test", stepNumber: 9, phase: "Uji Constraint", title: "Uji khusus: tolak nominal negatif", uiActionLabel: "Pengujian database di luar form normal", explanation: "Form normal mencegah nominal negatif. Langkah khusus ini memakai konsol SQL untuk membuktikan PostgreSQL juga menolaknya. Hanya SQLSTATE 23514 dengan constraint nominal yang dihitung lulus.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", expectError: true,
-    sql: `INSERT INTO transactions (
-  category_id, detail_id, tipe, amount, tanggal, keterangan,
-  status, created_by, approved_by, approved_at
-)
-SELECT c.category_id, NULL, 'EXPENSE', -50000.00, CURRENT_DATE,
-       'Nominal negatif harus ditolak constraint', 'APPROVED', u.user_id, u.user_id, NOW()
-FROM workspaces w
-JOIN categories c ON c.workspace_id = w.workspace_id AND c.nama = 'Makan'
-JOIN users u      ON LOWER(u.email) = 'senna@its.ac.id'
-WHERE w.nama = 'Keuangan Pribadi Jesen';`,
-  },
-];
+type TourStepDef = DemoStep & { stepNumber: number; phase: string; uiActionLabel: string; sql: string };
+const TOUR_STEPS: TourStepDef[] = DEMO_STEPS.map((step, index) => ({
+  ...step, stepNumber: index + 1, phase: step.authScreen ? "Akun" : step.workspaceName?.includes("Panitia") ? "Organisasi" : "Dari Nol",
+  uiActionLabel: step.action ? "Form aplikasi asli" : "Lihat hasil di aplikasi", sql: step.sql || "",
+}));
 const passed = (step: TourStepDef, result?: ConsoleResultState) => Boolean(result && (step.expectError
-  ? !result.ok && result.code === "23514" && result.constraint === "chk_transactions_amount_pos"
-  : result.ok));
+  ? !result.ok && result.code === "23514" && result.constraint === "chk_transactions_amount_pos" : result.ok));
 
 export function SqlTourOverlay({
   open,
@@ -107,13 +76,25 @@ export function SqlTourOverlay({
   const busyRef = useRef(false);
   const epoch = useRef(createSimulationEpoch());
   const resetLock = useRef(false);
+  const completedSteps = useRef(new Set<string>());
+  const autoLock = useRef(false);
+  const cancelSequence = useRef(0);
   const live = useRef({ onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated });
   live.current = { onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated };
   const [logs, setLogs] = useState<Record<string, TourLog[]>>({});
   const [waiting, setWaiting] = useState(false);
+  const [needsRestore, setNeedsRestore] = useState(false);
+  useEffect(() => {
+    if (open) try { setNeedsRestore(localStorage.getItem("itsewu:demo:needsRestore") === "1"); } catch {}
+  }, [open]);
+  function markRestore(value: boolean) {
+    setNeedsRestore(value);
+    try { if (value) localStorage.setItem("itsewu:demo:needsRestore", "1"); else localStorage.removeItem("itsewu:demo:needsRestore"); } catch {}
+  }
 
   useEffect(() => {
     if (!open) {
+      ++cancelSequence.current; autoLock.current = false;
       epoch.current.invalidate();
       abortRef.current = true;
       controllerRef.current?.abort();
@@ -125,6 +106,7 @@ export function SqlTourOverlay({
     const clear = () => {
       epoch.current.invalidate(); abortRef.current = true; controllerRef.current?.abort();
       endTourTrace(); busyRef.current = false;
+      completedSteps.current.clear(); autoLock.current = false;
       setStepIdx(0); setResults({}); setLogs({}); setWaiting(false); setRunning(false);
       setAutoPlaying(false); setMinimized(false); setShowSql(true); setNotice(null);
     };
@@ -143,29 +125,35 @@ export function SqlTourOverlay({
     const generation = epoch.current.current();
     const targetStep = TOUR_STEPS[index];
     if (!targetStep) return false;
+    if (completedSteps.current.has(targetStep.id)) { setStepIdx(index); setNotice("Langkah ini sudah selesai. Lanjut ke langkah berikutnya."); return true; }
     busyRef.current = true;
     const controller = new AbortController();
     controllerRef.current = controller;
     setStepIdx(index); setRunning(true); setNotice(null);
     beginTourTrace();
     try {
-      if (targetStep.id === "login") {
-        // Always show the real login screen, even when starting from inside the app.
+      if (targetStep.action === "restore-seed") {
+        endTourTrace();
+        return await manageData("load", false, true);
+      }
+      if (index === 0) {
+        const status = await (await fetch("/api/demo-data", { cache: "no-store" })).json();
+        if (!status.empty) throw new Error("Klik Kosongkan data terlebih dahulu agar demo dimulai dari nol.");
+        markRestore(true);
+      }
+      if (targetStep.authScreen) {
         await live.current.onShowLogin();
-      } else {
-        const session = await tourFetch("/api/auth/session");
-        const data = await session.json();
-        if (!session.ok || !data.user) throw new Error("Jalankan langkah Login terlebih dahulu.");
+      } else if (targetStep.workspaceName) {
         await live.current.onNavigateUi({ workspaceName: targetStep.workspaceName, tab: targetStep.tab });
       }
       if (!epoch.current.isCurrent(generation) || controller.signal.aborted) return false;
-      const interactive = ["login", "insert-tx", "shift-limit", "org-approval", "iuran-lunas"].includes(targetStep.id);
-      if (interactive) {
-        if (targetStep.id === "insert-tx") live.current.onOpenTransaction();
+      const interactive = Boolean(targetStep.action);
+      if (targetStep.action) {
+        if (targetStep.action === "insert-tx") live.current.onOpenTransaction();
         setWaiting(true);
         if (window.innerWidth < 640) setMinimized(true);
-        setNotice(automatic ? "Perhatikan form asli. Aksi dilanjutkan otomatis setelah jeda." : "Lanjutkan dengan tombol pada form aplikasi. Panel menunggu hasil aksi kamu.");
-        await runTourAction(targetStep.id, automatic, controller.signal);
+        setNotice(automatic ? "Perhatikan form asli. Aksi dilanjutkan otomatis setelah jeda." : "Gunakan tombol pada form aplikasi. Panel menunggu hasil aksi kamu.");
+        await runTourAction(targetStep.action, automatic, controller.signal, targetStep.payload);
       } else if (targetStep.expectError) {
         const response = await tourFetch("/api/sql-logs", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -182,6 +170,7 @@ export function SqlTourOverlay({
       if (!epoch.current.isCurrent(generation)) return false;
       if (controller.signal.aborted) throw new Error("Simulasi dihentikan.");
       if (!targetStep.expectError) setResults(prev => ({ ...prev, [targetStep.id]: { ok: true, mutated: interactive && targetStep.id !== "login" } }));
+      completedSteps.current.add(targetStep.id);
       setNotice("Langkah selesai. SQL aktual dan perubahan UI dapat diperiksa sebelum lanjut.");
       return true;
     } catch (error) {
@@ -200,9 +189,27 @@ export function SqlTourOverlay({
 
   async function handleAutoPlay() {
     if (autoPlaying || running) {
-      abortRef.current = true; controllerRef.current?.abort(); setAutoPlaying(false); return;
+      ++cancelSequence.current; epoch.current.invalidate();
+      autoLock.current = false; abortRef.current = true; controllerRef.current?.abort(); endTourTrace();
+      busyRef.current = false; setRunning(false); setWaiting(false); setAutoPlaying(false); return;
     }
+    if (autoLock.current || resetLock.current) return;
+    autoLock.current = true;
+    const launchGeneration = epoch.current.current();
+    const launchSequence = cancelSequence.current;
+    const preflight = new AbortController(); controllerRef.current = preflight;
+    if (stepIdx === 0) {
+      try {
+        const response = await fetch("/api/demo-data", { cache: "no-store", signal: preflight.signal });
+        const status = await response.json();
+        if (preflight.signal.aborted || !epoch.current.isCurrent(launchGeneration)) { autoLock.current = false; return; }
+        if (!response.ok) throw new Error(status.error || "Gagal memeriksa database.");
+        if (!status.empty && !(await manageData("clear"))) { autoLock.current = false; return; }
+      } catch (error) { autoLock.current = false; setNotice(error instanceof Error ? error.message : "Database belum siap."); return; }
+    }
+    if (launchSequence !== cancelSequence.current) { autoLock.current = false; return; }
     const generation = epoch.current.current();
+    autoLock.current = true;
     abortRef.current = false; setAutoPlaying(true);
     const startFrom = passedCount === TOUR_STEPS.length ? 0 : stepIdx;
     let completed = true;
@@ -212,38 +219,26 @@ export function SqlTourOverlay({
     }
     if (!epoch.current.isCurrent(generation)) return;
     if (completed && !abortRef.current) setNotice("Simulasi selesai. Perubahan terlihat di aplikasi; SQL di setiap langkah berasal dari request aktual.");
+    autoLock.current = false;
     setAutoPlaying(false);
   }
 
-  async function handleResetTour() {
-    if (resetLock.current || busyRef.current || autoPlaying) return;
-    if (!window.confirm("Reset menghapus data database yang terhubung dan mengembalikan seed demo. Lanjutkan?")) return;
-    resetLock.current = true;
-    setResetting(true);
-    setNotice(null);
+  async function manageData(action: "clear" | "load", confirm = true, completed = false): Promise<boolean> {
+    if (resetLock.current) return false;
+    if (confirm && !window.confirm(action === "clear"
+      ? "Kosongkan SEMUA akun, workspace, dan transaksi pada database yang terhubung? Skema tetap ada. Autoplay memuat seed di akhir; jika dihentikan, gunakan Muat seed."
+      : "Muat kembali seed awal? Akun dan data yang dibuat selama demo akan diganti.")) return false;
+    resetLock.current = true; setResetting(true); setNotice(null);
     try {
-      if (!isAuthenticated) {
-        setNotice("Masuk melalui langkah Login dahulu sebelum reset data.");
-        return;
-      }
-      const res = await fetch("/api/sql-logs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reset-demo" }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setNotice(data.error || "Gagal mereset database demo.");
-        return;
-      }
+      const response = await fetch("/api/demo-data", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, confirm: "KOSONGKAN" }) });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Perubahan data demo gagal.");
+      markRestore(action === "clear");
       await onDemoReset();
-      setNotice("Data direset ke seed awal & UI kembali ke layar Login.");
-    } catch {
-      setNotice("Gagal mereset data demo.");
-    } finally {
-      resetLock.current = false;
-      setResetting(false);
-    }
+      setNotice(action === "clear" ? "Database kosong. Mulai dari Daftar untuk membangun alur baru." : completed ? "Demo selesai. Seed berhasil dimuat kembali; data contoh siap digunakan." : "Seed awal berhasil dimuat kembali.");
+      return true;
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Gagal mengelola data demo."); return false; }
+    finally { resetLock.current = false; setResetting(false); }
   }
 
   return (
@@ -311,10 +306,11 @@ export function SqlTourOverlay({
       {!minimized ? (
         <div className="p-3.5 space-y-3 max-h-[55dvh] sm:max-h-[65dvh] overflow-y-auto">
           <p className="text-[11px] text-[var(--ink-muted)]">
-            Demo memakai form dan database aktif. Aksi simpan benar-benar mengubah data.
+            Dari database kosong → daftar → workspace → alur inti. Autoplay memulihkan seed di akhir. Aksi memakai database aktif.
           </p>
+          {needsRestore && <p role="status" className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-[11px] text-[var(--accent)]">Demo sedang memakai data baru. Jika berhenti sebelum selesai, klik <strong>Muat seed</strong> untuk memulihkan data contoh.</p>}
           {/* Step Dots */}
-          <div className="grid grid-cols-9 gap-1">
+          <div className="grid grid-cols-8 gap-1">
             {TOUR_STEPS.map((s, idx) => {
               const r = results[s.id];
               const isCurr = idx === stepIdx;
@@ -416,6 +412,8 @@ export function SqlTourOverlay({
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
+              <button type="button" disabled={resetting || running || autoPlaying} onClick={() => void manageData("clear")}
+                className="px-2 py-1.5 text-[11px] rounded-lg border border-[var(--status-danger-border)] text-[var(--status-danger)] disabled:opacity-40">Kosongkan data</button>
               <button type="button" disabled={resetting || running || autoPlaying}
                 onClick={async () => { window.dispatchEvent(new Event(SIMULATION_RESET_EVENT)); await live.current.onShowLogin(); }}
                 className="px-2 py-1.5 text-[11px] rounded-lg border border-[var(--border-default)] disabled:opacity-40">
@@ -424,8 +422,8 @@ export function SqlTourOverlay({
               <button
                 type="button"
                 disabled={resetting || autoPlaying || running}
-                onClick={() => void handleResetTour()}
-                title="Reset seed & kembali ke layar Login"
+                onClick={() => void manageData("load")}
+                title="Pulihkan data seed dan kembali ke halaman masuk"
                 className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--border-default)] text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
               >
                 {resetting ? (
@@ -433,7 +431,7 @@ export function SqlTourOverlay({
                 ) : (
                   <RotateCcw className="w-3 h-3" />
                 )}
-                Reset database
+                Muat seed
               </button>
             </div>
 

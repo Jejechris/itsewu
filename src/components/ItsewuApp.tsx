@@ -1,6 +1,6 @@
 "use client";
 import { announceSimulationReset } from "@/lib/simulation-state";
-import { tourFetch } from "@/lib/sql-tour";
+import { useTourAction, finishTourAction, submitTourForm, tourFetch } from "@/lib/sql-tour";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
@@ -44,6 +44,7 @@ import type {
 } from "@/types/itsewu";
 import type { ParsedFinancialIntent } from "@/lib/smart-parser";
 import { triggerHaptic } from "@/lib/haptics";
+import { GettingStartedTutorial } from "./GettingStartedTutorial";
 import { WorkspaceOnboarding } from "./WorkspaceOnboarding";
 import { AuthGate } from "./AuthGate";
 import { OverviewTab } from "./OverviewTab";
@@ -99,6 +100,7 @@ export function ItsewuApp() {
   const [privacyMode, setPrivacyMode] = useState(false);
   const [sqlOpen, setSqlOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [prefillTrx, setPrefillTrx] = useState<Partial<ParsedFinancialIntent> | null>(null);
@@ -132,6 +134,7 @@ export function ItsewuApp() {
   const [newOrgName, setNewOrgName] = useState("");
   const [newOrgMode, setNewOrgMode] = useState<"LIHAT" | "AJUKAN">("AJUKAN");
   const [newOrgIuran, setNewOrgIuran] = useState(true);
+  const [newOrgStarters, setNewOrgStarters] = useState(false);
   const [creatingOrg, setCreatingOrg] = useState(false);
 
   const [toast, setToast] = useState<{
@@ -321,6 +324,7 @@ export function ItsewuApp() {
       if (!response.ok) throw new Error("Gagal mengakhiri sesi. Coba lagi.");
     } finally {
       setUser(null);
+      setTutorialOpen(false);
       setQuickAddOpen(false); setVoiceOpen(false); setSqlOpen(false);
       setSearchOpen(false); setShowNewOrg(false); setMobileWsSheetOpen(false);
       setCategories([]); setBudgets([]); setTransactions([]); setGoals([]); setIuran([]); setMembers([]);
@@ -336,9 +340,16 @@ export function ItsewuApp() {
   async function handleDemoReset() {
     announceSimulationReset();
     await handleLogout();
+    setDemoUsers([]);
+    await loadSession();
     setToast(null);
     setTourOpen(true);
   }
+
+  useTourAction("create-org", payload => {
+    setNewOrgName(String(payload.workspaceName || "Panitia Demo ITSEWU"));
+    setNewOrgMode("AJUKAN"); setNewOrgIuran(true); setNewOrgStarters(true); setShowNewOrg(true);
+  }, () => submitTourForm("new-org-form"));
 
   async function handleCreateOrg(e: React.FormEvent) {
     e.preventDefault();
@@ -351,6 +362,7 @@ export function ItsewuApp() {
           nama: newOrgName,
           mode_anggota: newOrgMode,
           iuran_aktif: newOrgIuran,
+          starter_categories: newOrgStarters,
         }),
       });
       const data = await res.json();
@@ -360,8 +372,10 @@ export function ItsewuApp() {
       setNewOrgName("");
       await loadSession();
       setActiveWsId(data.workspace.workspace_id);
+      finishTourAction("create-org");
       notify(`Ruang kerja organisasi "${data.workspace.nama}" dibuat.`);
     } catch (err) {
+      finishTourAction("create-org", err);
       notify(err instanceof Error ? err.message : "Gagal membuat organisasi.", true);
     } finally {
       setCreatingOrg(false);
@@ -448,6 +462,20 @@ export function ItsewuApp() {
     />
   );
 
+  useEffect(() => {
+    if (!user || !activeWorkspace || tourOpen) return;
+    try { if (localStorage.getItem(`itsewu:tutorial:pending:${user.email}`) === "1") setTutorialOpen(true); } catch {}
+  }, [user?.email, activeWorkspace?.workspace_id, tourOpen]);
+
+  function finishTutorial() {
+    setTutorialOpen(false);
+    if (user) try {
+      localStorage.removeItem(`itsewu:tutorial:pending:${user.email}`);
+      localStorage.setItem(`itsewu:tutorial:seen:${user.email}`, "1");
+    } catch {}
+    setActiveTab("overview");
+  }
+
   if (booting) {
     return (
       <div className="min-h-[100dvh] bg-[var(--bg-canvas)] flex items-center justify-center p-6">
@@ -478,7 +506,11 @@ export function ItsewuApp() {
     return (
       <MotionConfig reducedMotion="user">
         <WorkspaceOnboarding key={`setup-${user.user_id}`} user={user} onLogout={handleLogout}
-          onCreated={async (id) => { await loadSession(); setActiveWsId(id); setActiveTab("overview"); }} />
+          onCreated={async (id) => {
+            try { localStorage.setItem(`itsewu:tutorial:pending:${user.email}`, "1"); } catch {}
+            await loadSession(); setActiveWsId(id); setActiveTab("overview");
+            if (!tourOpen) setTutorialOpen(true);
+          }} />
         {tourOverlayNode}
       </MotionConfig>
     );
@@ -841,6 +873,8 @@ export function ItsewuApp() {
 
               {/* Mobile Right: Simulasi + SQL Buttons */}
               <div className="lg:hidden flex items-center gap-1 shrink-0">
+                <button type="button" onClick={() => { setTourOpen(false); setSqlOpen(false); setTutorialOpen(true); }}
+                  className="px-2 py-1.5 rounded-xl text-xs font-semibold text-[var(--accent)] border border-[var(--accent-border)]">Panduan</button>
                 <button
                   type="button"
                   onClick={() => { setSqlOpen(false); setTourOpen((v) => !v); }}
@@ -905,6 +939,8 @@ export function ItsewuApp() {
                   {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
 
+                <button type="button" onClick={() => { setTourOpen(false); setSqlOpen(false); setTutorialOpen(true); }}
+                  className="px-2 py-1.5 rounded-xl text-xs font-semibold text-[var(--accent)] border border-[var(--accent-border)]">Panduan</button>
                 <button
                   type="button"
                   onClick={() => { setSqlOpen(false); setTourOpen((v) => !v); }}
@@ -1006,6 +1042,7 @@ export function ItsewuApp() {
               <AnimatePresence mode="wait">
                 <motion.div
                   key={`${activeTab}-${activeWorkspace.workspace_id}`}
+                  data-tutorial={activeTab}
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
@@ -1397,6 +1434,7 @@ export function ItsewuApp() {
                 <option value="LIHAT">LIHAT — anggota hanya membaca laporan</option>
               </select>
             </div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newOrgStarters} onChange={e => setNewOrgStarters(e.target.checked)} /> Siapkan kategori awal organisasi</label>
             <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--ink-primary)] cursor-pointer">
               <input
                 type="checkbox"
@@ -1431,6 +1469,8 @@ export function ItsewuApp() {
         {/* Floating ToastStack */}
         <ToastStack toast={toast} onDismiss={() => setToast(null)} />
       </div>
+      <GettingStartedTutorial open={tutorialOpen && !tourOpen} workspace={activeWorkspace}
+        onNavigate={setActiveTab} onDone={finishTutorial} />
       {tourOverlayNode}
     </MotionConfig>
   );

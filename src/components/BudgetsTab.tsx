@@ -175,6 +175,16 @@ export function BudgetsTab({
     setEditLimit(String(Math.round(b.limit_amount)));
   }
 
+  useTourAction("budget-create", payload => {
+    const cat = categories.find(c => c.nama === String(payload.category));
+    if (!cat) throw new Error("Kategori pocket belum tersedia.");
+    const now = new Date(); const y = now.getFullYear(); const m = now.getMonth();
+    const date = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+    setCategoryId(String(cat.category_id)); setNama(`Pocket ${cat.nama}`);
+    setTglMulai(date(new Date(y,m,1))); setTglSelesai(date(new Date(y,m+1,0)));
+    setLimitAmount(String(payload.amount || 200000)); setCreateOpen(true);
+  }, () => submitTourForm("budget-create-form"));
+
   async function handleCreateBudget(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -197,7 +207,9 @@ export function BudgetsTab({
       setLimitAmount("");
       setCreateOpen(false);
       await onRefresh();
+      finishTourAction("budget-create");
     } catch (err) {
+      finishTourAction("budget-create", err);
       onNotify(err instanceof Error ? err.message : "Gagal menyimpan anggaran.", true);
     } finally {
       setSubmitting(false);
@@ -230,9 +242,9 @@ export function BudgetsTab({
     }
   }
 
-  useTourAction("shift-limit", () => {
+  useTourAction("shift-limit", payload => {
     const source = budgets.find(b => b.nama_kategori === "Transportasi" && b.sisa_limit >= 50000);
-    const dest = budgets.find(b => b.nama_kategori === "Hiburan & Nongkrong");
+    const dest = budgets.find(b => b.nama_kategori === String(payload.destination || "Makan"));
     if (!source || !dest) throw new Error("Pocket demo tidak tersedia atau sisa Transportasi kurang dari Rp50.000.");
     setFromBudgetId(String(source.budget_id)); setToBudgetId(String(dest.budget_id));
     setShiftAmount("50000"); setTransferOpen(true);

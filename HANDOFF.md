@@ -116,36 +116,31 @@ Semua akun seed memakai sandi **`demo123`** (atau cukup klik accordion **"Masuk 
 | Koneksi ke DBeaver / pgAdmin untuk tunjukkan tabel langsung | Perlu kredensial DB | Host: `localhost`, Port: `5432`, Database: `itsewu_db`, User: `postgres`, Password: `itsewu_dev_password`. |
 
 
-## 6. Demo Interaktif UI + SQL (Pembaruan 9 Desember 2026)
+## 6. Demo dari Nol & Pemulihan Seed
 
-Klik **Simulasi Demo SQL** di layar login, atau **Simulasi** di header aplikasi.
+Buka **Simulasi** di header aplikasi atau **Simulasi Demo SQL** di halaman masuk. SQL Inspector juga mengarahkan ke demo yang sama.
 
-- **Jalankan** menyiapkan layar/form asli; lanjutkan dengan tombol pada form tersebut.
-- **Auto-Play** menjalankan handler form yang sama setelah jeda agar isian terlihat.
-- Urutan: login → workspace personal → saldo → catat Rp25.000 → geser limit Rp50.000 → persetujuan pengajuan organisasi → konfirmasi pelunasan iuran → laporan → uji CHECK nominal.
-- Log SQL berasal dari respons API untuk aksi tersebut, termasuk parameter dan durasi. Trace per-request mendukung Vercel tanpa bergantung pada memori instance lain.
-- Stop/tutup membatalkan aksi otomatis yang belum dikirim. Aksi yang sudah berhasil disimpan tetap berlaku.
-- Data demo memakai database yang dikonfigurasi pada deployment. Tidak ada reset otomatis. Tombol **Reset database** meminta konfirmasi sebelum mengembalikan seed.
-- Persetujuan memerlukan pengajuan PENDING; pelunasan memerlukan peserta BELUM. Simulasi berhenti dengan pesan jika data tersebut sudah habis atau sisa limit kurang.
-- Uji nominal negatif sengaja melewati validasi form melalui konsol SQL. Hanya SQLSTATE `23514` dengan constraint `chk_transactions_amount_pos` dianggap lulus.
-- `ALLOW_SQL_CONSOLE=false` menonaktifkan konsol dan pengiriman trace SQL.
+- **Kosongkan data** menghapus isi seluruh 11 tabel, termasuk akun, workspace, dan transaksi; skema serta VIEW tetap tersedia. Aksi memerlukan konfirmasi dan akses admin atau akses pemulihan demo yang sah.
+- Browser menyimpan cookie pemulihan khusus selama 24 jam agar **Muat seed** tetap berfungsi setelah akun dihapus. Cookie ini hanya mengizinkan pengelolaan data demo, bukan login atau konsol SQL.
+- **Auto-Play** menawarkan pengosongan jika data belum kosong, lalu menjalankan 29 langkah lewat form dan handler aplikasi asli: daftar siswa → pilih/atur/konfirmasi workspace → saldo Rp0 → pemasukan → dua pocket → pengeluaran → geser limit ACID → target/setoran tabungan → laporan → organisasi → daftar dan onboarding anggota → login pemilik → tambah anggota → login anggota → pengajuan PENDING → login admin → persetujuan → buat/lunasi iuran → laporan → uji CHECK → pemulihan seed.
+- Tidak ada ketergantungan pada akun, ID, workspace, atau transaksi seed untuk membangun demo. Data yang dibutuhkan dibuat dalam langkah sebelumnya.
+- **Jalankan** menyiapkan form; klik tombol pada form untuk menyelesaikan langkah manual. Autoplay menggunakan aksi yang sama setelah jeda.
+- Langkah yang selesai tidak dijalankan dua kali saat demo dilanjutkan. Stop/tutup membatalkan aksi tertunda, dan respons lama tidak dapat mengembalikan progres setelah reset.
+- Langkah terakhir autoplay memuat seed kembali dan mengakhiri sesi demo. Jika demo dihentikan atau gagal lebih awal, gunakan **Muat seed**. Pengingat pemulihan tetap tersedia setelah refresh.
+- **Mulai ulang alur** mengembalikan presentasi ke langkah pertama; untuk benar-benar memulai dari data nol, gunakan **Kosongkan data** terlebih dahulu.
+- Operasi pengosongan dan pemulihan bersifat atomik. `ALLOW_SQL_CONSOLE=false` menonaktifkan pengelolaan data demo dan trace SQL. Skrip SQL disertakan dalam paket route Vercel.
+- SQL berasal dari respons request aktual; parameter pendaftaran yang memuat password hash disembunyikan.
 
-Verifikasi tanpa Docker/database:
+## 7. Onboarding & Tutorial Pengguna Baru
+
+Registrasi membuat akun saja. Pengguna tanpa workspace wajib memilih **Pribadi / siswa** atau **Organisasi / panitia**, mengatur nama dan opsi, lalu meninjau sebelum membuat workspace. Kategori awal opsional tanpa saldo atau transaksi contoh. Pengulangan permintaan onboarding tidak membuat duplikat.
+
+Sesudah workspace pertama dibuat, **Kenali ITSEWU** memperkenalkan menu utama. Pengguna bisa memilih **Berikutnya**, **Kembali**, atau **Lewati tutorial**. Pilihan disimpan per email di browser. Tombol **Panduan** membuka tutorial lagi. Saat simulasi SQL berjalan, tutorial tidak menutupi form demo.
+
+Verifikasi tanpa Docker atau perubahan database aktif:
 
 ```powershell
 node --test tests/sql-tour.test.cjs
 npx tsc --noEmit
 npm run build
 ```
-
-
-## 7. Akun Baru & Reset Simulasi
-
-- Registrasi hanya membuat akun. Pengguna tanpa workspace diarahkan ke onboarding, termasuk saat login ulang setelah menutup halaman.
-- Onboarding: pilih **Pribadi / siswa** atau **Organisasi / panitia** → atur nama, akses anggota dan iuran (organisasi), serta kategori awal → tinjau → **Buat workspace & mulai**.
-- Kategori awal bersifat opsional dan tidak menambahkan saldo atau transaksi contoh. Pembuatan workspace, keanggotaan admin, kategori, dan rincian diproses dalam satu transaksi.
-- Permintaan onboarding yang diulang memakai workspace yang sudah berhasil dibuat agar tidak membuat duplikat.
-- **Reset database / Reset Seed** dari kedua panel mengosongkan seluruh progres simulasi, mengakhiri sesi, menutup form lama, dan membuka tur pada langkah 1 di halaman login. Reset memerlukan konfirmasi dan tidak dapat dimulai saat aksi masih berjalan.
-- **Mulai ulang alur** hanya mengulang presentasi dari login; tidak menghapus isi database.
-- Respons lama sesudah reset atau penutupan panel diabaikan. Autoplay berhenti saat langkah gagal.
-- Reset database membaca semua skrip terlebih dahulu, lalu menjalankan DDL, seed, dan view dalam satu transaksi PostgreSQL. Kegagalan melakukan rollback. Berkas SQL disertakan dalam output tracing route Vercel.

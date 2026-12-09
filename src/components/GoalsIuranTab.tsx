@@ -78,10 +78,26 @@ export function GoalsIuranTab({
     namaPeserta: string;
   } | null>(null);
 
+  useTourAction("goal-create", () => {
+    setGoalNama("Laptop Belajar"); setGoalTarget("1000000"); setGoalDate(""); setCreateOpen(true);
+  }, () => submitTourForm("goal-create-form"));
+  useTourAction("goal-contribute", () => {
+    const goal = goals.find(g => g.nama === "Laptop Belajar");
+    if (!goal) throw new Error("Target tabungan demo belum dibuat.");
+    setContribGoal(goal); setContribAmount("100000"); setContribNote("[Simulasi] Tabungan pertama");
+  }, () => submitTourForm("goal-contrib-form"));
+  useTourAction("iuran-create", payload => {
+    const category = incomeCats.find(c => c.nama === "Iuran anggota") ?? incomeCats[0];
+    const member = members.find(m => m.email === String(payload.memberEmail));
+    if (!category || !member) throw new Error("Kategori atau anggota iuran belum tersedia.");
+    setIuranCatId(String(category.category_id)); setIuranNama("Kas Panitia Demo"); setIuranAmount("50000");
+    setIuranTenggat(new Date(Date.now()+7*86400000).toISOString().slice(0,10));
+    setSelectedMembers([member.user_id]); setCreateOpen(true);
+  }, () => submitTourForm("iuran-create-form"));
+
   useTourAction("iuran-lunas", () => {
     const item = iuran.find(i => i.shares.some(s => s.status === "BELUM"));
-    const share = item?.shares.find(s => s.status === "BELUM" && s.email_peserta === "nadia@its.ac.id")
-      ?? item?.shares.find(s => s.status === "BELUM");
+    const share = item?.shares.find(s => s.status === "BELUM");
     if (!item || !share) throw new Error("Semua iuran sudah lunas. Pilih data demo yang belum lunas.");
     setShareFilters(prev => ({ ...prev, [item.iuran_id]: "ALL" }));
     setLunasTarget({ iuran: item, userId: share.user_id, namaPeserta: share.nama_peserta });
@@ -119,7 +135,9 @@ export function GoalsIuranTab({
       setGoalTarget("");
       setCreateOpen(false);
       await onRefresh();
+      finishTourAction("goal-create");
     } catch (err) {
+      finishTourAction("goal-create", err);
       onNotify(err instanceof Error ? err.message : "Gagal membuat target.", true);
     } finally {
       setSubmitting(false);
@@ -158,7 +176,9 @@ export function GoalsIuranTab({
       setContribAmount("");
       setContribNote("");
       await onRefresh();
+      finishTourAction("goal-contribute");
     } catch (err) {
+      finishTourAction("goal-contribute", err);
       onNotify(err instanceof Error ? err.message : "Gagal menyetor dana.", true);
     } finally {
       setSubmitting(false);
@@ -189,7 +209,9 @@ export function GoalsIuranTab({
       setSelectedMembers([]);
       setCreateOpen(false);
       await onRefresh();
+      finishTourAction("iuran-create");
     } catch (err) {
+      finishTourAction("iuran-create", err);
       onNotify(err instanceof Error ? err.message : "Gagal membuat iuran.", true);
     } finally {
       setSubmitting(false);

@@ -70,6 +70,7 @@ function pushLog(entry: Omit<SqlLogEntry, "id" | "timestamp">) {
   globalForPg.itsewuLogSeq = (globalForPg.itsewuLogSeq ?? 0) + 1;
   const log = {
     ...entry,
+    params: /^\s*(INSERT|UPDATE)[\s\S]*password_hash/i.test(entry.sql) ? entry.params.map(() => "[disembunyikan]") : entry.params,
     id: globalForPg.itsewuLogSeq,
     timestamp: new Date().toLocaleTimeString("id-ID", {
       hour: "2-digit",
@@ -340,4 +341,15 @@ export async function resetDemoDatabase(): Promise<{ durationMs: number }> {
   } finally {
     client.release();
   }
+}
+
+export async function clearDemoDatabase(): Promise<{ durationMs: number }> {
+  const start = performance.now();
+  await withTransaction("Kosongkan data demo", async tx => {
+    await tx.query("SELECT pg_advisory_xact_lock(8675309)");
+    await tx.query(`TRUNCATE TABLE iuran_shares, iuran, goal_contributions, financial_goals,
+      budgets, transactions, details, categories, workspace_members, workspaces, users RESTART IDENTITY CASCADE`, [], "Hapus isi, pertahankan skema dan VIEW");
+  });
+  clearSqlLogs();
+  return { durationMs: Math.round((performance.now() - start) * 10) / 10 };
 }

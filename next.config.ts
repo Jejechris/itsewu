@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  outputFileTracingIncludes: { "/api/sql-logs": ["./sql/*.sql"] },
+  outputFileTracingIncludes: { "/api/sql-logs": ["./sql/*.sql"], "/api/demo-data": ["./sql/*.sql"] },
   serverExternalPackages: ["pg"],
   webpack: (config, { isServer }) => {
     if (!isServer) {

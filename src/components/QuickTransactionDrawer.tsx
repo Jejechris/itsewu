@@ -79,12 +79,13 @@ export function QuickTransactionDrawer({
   const selectedCat = matchingCategories.find((c) => String(c.category_id) === categoryId);
   const activeDetails = (selectedCat?.details ?? []).filter((d) => d.aktif);
 
-  useTourAction("insert-tx", () => {
-    const cat = categories.find(c => c.aktif && c.nama === "Makan");
-    if (!cat) throw new Error("Kategori Makan belum tersedia di workspace ini.");
-    setTipe("EXPENSE"); setCategoryId(String(cat.category_id));
-    setDetailId(String(cat.details.find(d => d.aktif && d.nama === "Kantin ITS")?.detail_id ?? ""));
-    setAmount("25000"); setTanggal(todayStr); setKeterangan("[Simulasi] Beli kopi Kantin ITS"); setError(null);
+  useTourAction("insert-tx", (payload) => {
+    const cat = categories.find(c => c.aktif && c.nama === String(payload.category || "Makan"));
+    if (!cat) throw new Error("Kategori demo belum tersedia di workspace ini.");
+    setTipe(payload.type === "INCOME" ? "INCOME" : "EXPENSE"); setCategoryId(String(cat.category_id));
+    setDetailId(String(cat.details.find(d => d.aktif)?.detail_id ?? ""));
+    setAmount(String(payload.amount || 25000)); setTanggal(todayStr);
+    setKeterangan(String(payload.note || "[Simulasi] Catatan transaksi")); setError(null);
   }, () => submitTourForm("quick-trx-form"));
 
   async function handleSubmit(e: React.FormEvent) {

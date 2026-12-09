@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
-import { withTransaction } from "@/lib/db";
+import { withTransaction, withSqlTrace } from "@/lib/db";
 import { setSessionCookie } from "@/lib/auth";
 import { formatPgError } from "@/lib/pg-error";
 
 export async function POST(req: NextRequest) {
+  return withSqlTrace(async (_req: Request) => {
   try {
     const body = await req.json();
     const nama = String(body.nama || "").trim();
@@ -40,4 +41,5 @@ export async function POST(req: NextRequest) {
       { status: formatted.status }
     );
   }
+  })(req);
 }

@@ -2,16 +2,17 @@
 
 import { useEffect, useRef } from "react";
 
-type Action = { prepare: () => void; submit: () => void };
+export type TourPayload = Record<string, string | number | boolean>;
+type Action = { prepare: (payload: TourPayload) => void; submit: () => void };
 const actions = new Map<string, Action>();
 let pending: { name: string; resolve: () => void; reject: (e: Error) => void } | null = null;
 
 // The tour uses the same forms and handlers as a normal user.
-export function useTourAction(name: string, prepare: () => void, submit: () => void) {
+export function useTourAction(name: string, prepare: (payload: TourPayload) => void, submit: () => void) {
   const latest = useRef({ prepare, submit });
   latest.current = { prepare, submit };
   useEffect(() => {
-    const action = { prepare: () => latest.current.prepare(), submit: () => latest.current.submit() };
+    const action = { prepare: (payload: TourPayload) => latest.current.prepare(payload), submit: () => latest.current.submit() };
     actions.set(name, action);
     return () => { if (actions.get(name) === action) actions.delete(name); };
   }, [name]);
@@ -30,7 +31,7 @@ export function submitTourForm(id: string) {
   if (!form.reportValidity()) throw new Error("Periksa isian form simulasi.");
   form.requestSubmit();
 }
-export async function runTourAction(name: string, automatic: boolean, signal: AbortSignal) {
+export async function runTourAction(name: string, automatic: boolean, signal: AbortSignal, payload: TourPayload = {}) {
   const deadline = Date.now() + 15000;
   while (!actions.has(name)) {
     if (signal.aborted) throw new Error("Simulasi dihentikan.");
@@ -49,10 +50,13 @@ export async function runTourAction(name: string, automatic: boolean, signal: Ab
     signal.addEventListener("abort", cancel, { once: true });
     try {
       if (signal.aborted) { cancel(); return; }
-      actions.get(name)!.prepare();
+      actions.get(name)!.prepare(payload);
       focusTimer = setTimeout(() => {
         const selectors: Record<string, string> = {
-          login: "#auth-form", "insert-tx": "#quick-trx-form", "shift-limit": "#budget-transfer-form",
+          register: "#auth-form", login: "#auth-form",
+          "choose-workspace": "#workspace-onboarding-form", "configure-workspace": "#workspace-onboarding-form", "confirm-workspace": "#workspace-onboarding-form",
+          "budget-create": "#budget-create-form", "goal-create": "#goal-create-form", "goal-contribute": "#goal-contrib-form",
+          "create-org": "#new-org-form", "add-member": "#member-add-form", "iuran-create": "#iuran-create-form", "insert-tx": "#quick-trx-form", "shift-limit": "#budget-transfer-form",
           "org-approval": "[data-tour-approval]", "iuran-lunas": '[role="alertdialog"]',
         };
         focused = document.querySelector<HTMLElement>(selectors[name] ?? "form");

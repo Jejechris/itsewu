@@ -35,15 +35,19 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
   const { toggle: toggleTheme } = useTheme();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [nama, setNama] = useState("");
-  const [email, setEmail] = useState("senna@its.ac.id");
-  const [password, setPassword] = useState("demo123");
+  const [email, setEmail] = useState(demoUsers.some(u => u.email === "senna@its.ac.id") ? "senna@its.ac.id" : "");
+  const [password, setPassword] = useState(demoUsers.length ? "demo123" : "");
   const [showPassword, setShowPassword] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useTourAction("login", () => {
-    setMode("login"); setEmail("senna@its.ac.id"); setPassword("demo123"); setError(null);
+  useTourAction("login", (payload) => {
+    setMode("login"); setEmail(String(payload.email || "senna@its.ac.id")); setPassword(String(payload.password || "demo123")); setError(null);
+  }, () => submitTourForm("auth-form"));
+  useTourAction("register", (payload) => {
+    setMode("register"); setNama(String(payload.name || "Siswa Demo"));
+    setEmail(String(payload.email)); setPassword(String(payload.password || "Demo12345!")); setError(null);
   }, () => submitTourForm("auth-form"));
 
   async function handleQuickSwitch(userId: number) {
@@ -82,10 +86,13 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Autentikasi gagal.");
+      if (mode === "register") {
+        try { localStorage.setItem(`itsewu:tutorial:pending:${email.trim().toLowerCase()}`, "1"); } catch {}
+      }
       await onAuthenticated();
-      finishTourAction("login");
+      finishTourAction(mode === "register" ? "register" : "login");
     } catch (e) {
-      finishTourAction("login", e);
+      finishTourAction(mode === "register" ? "register" : "login", e);
       setError(e instanceof Error ? e.message : "Koneksi gagal. Coba lagi.");
     } finally {
       setLoading(false);
@@ -473,7 +480,7 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
               </form>
 
               {/* Collapsible Demo Account Switcher */}
-              <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-subtle)] overflow-hidden">
+              {demoUsers.length > 0 && <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-subtle)] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => {
@@ -562,7 +569,7 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
                     </motion.div>
                   )}
                 </AnimatePresence>
-              </section>
+              </section>}
             </div>
 
             {/* Mobile 3 Compact Capability Tiles */}

@@ -1,5 +1,6 @@
 "use client";
 
+import { tourFetch, useTourAction, finishTourAction, submitTourForm } from "@/lib/sql-tour";
 import { useState } from "react";
 import { Pencil, Plus, Power, Trash2, Users } from "lucide-react";
 import type { CategoryItem, DetailItem, MemberItem, WorkspaceInfo } from "@/types/itsewu";
@@ -53,7 +54,7 @@ export function MasterDataTab({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch("/api/categories", {
+      const res = await tourFetch("/api/categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -83,7 +84,7 @@ export function MasterDataTab({
     if (!editCat) return;
     setSubmitting(true);
     try {
-      const res = await fetch("/api/categories", {
+      const res = await tourFetch("/api/categories", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -106,7 +107,7 @@ export function MasterDataTab({
 
   async function handleToggleCategory(cat: CategoryItem) {
     try {
-      const res = await fetch("/api/categories", {
+      const res = await tourFetch("/api/categories", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ category_id: cat.category_id, aktif: !cat.aktif }),
@@ -124,7 +125,7 @@ export function MasterDataTab({
     if (!deleteCatTarget) return;
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/categories?categoryId=${deleteCatTarget.category_id}`, {
+      const res = await tourFetch(`/api/categories?categoryId=${deleteCatTarget.category_id}`, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -144,7 +145,7 @@ export function MasterDataTab({
     const val = (detailDraft[categoryId] || "").trim();
     if (!val) return;
     try {
-      const res = await fetch("/api/details", {
+      const res = await tourFetch("/api/details", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ category_id: categoryId, nama: val }),
@@ -161,7 +162,7 @@ export function MasterDataTab({
 
   async function handleToggleDetail(detail: DetailItem) {
     try {
-      const res = await fetch("/api/details", {
+      const res = await tourFetch("/api/details", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ detail_id: detail.detail_id, aktif: !detail.aktif }),
@@ -181,7 +182,7 @@ export function MasterDataTab({
     if (!deleteDetailTarget) return;
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/details?detailId=${deleteDetailTarget.detail_id}`, {
+      const res = await tourFetch(`/api/details?detailId=${deleteDetailTarget.detail_id}`, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -199,7 +200,7 @@ export function MasterDataTab({
 
   async function handleUpdateOrg(patch: { mode_anggota?: string; iuran_aktif?: boolean }) {
     try {
-      const res = await fetch("/api/workspaces", {
+      const res = await tourFetch("/api/workspaces", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspace_id: workspace.workspace_id, ...patch }),
@@ -213,10 +214,16 @@ export function MasterDataTab({
     }
   }
 
+  useTourAction("add-member", payload => {
+    setOrgSubTab("settings"); setMemberEmail(String(payload.email)); setMemberRole("MEMBER");
+  }, () => submitTourForm("member-add-form"));
+
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     try {
-      const res = await fetch(`/api/workspaces/${workspace.workspace_id}/members`, {
+      const res = await tourFetch(`/api/workspaces/${workspace.workspace_id}/members`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: memberEmail, role: memberRole }),
@@ -226,16 +233,18 @@ export function MasterDataTab({
       onNotify(`Anggota ${memberEmail} ditambahkan.`);
       setMemberEmail("");
       await onRefresh();
+      finishTourAction("add-member");
     } catch (err) {
+      finishTourAction("add-member", err);
       onNotify(err instanceof Error ? err.message : "Gagal menambah anggota.", true);
-    }
+    } finally { setSubmitting(false); }
   }
 
   async function confirmRemoveMember() {
     if (!removeMemberTarget) return;
     setSubmitting(true);
     try {
-      const res = await fetch(
+      const res = await tourFetch(
         `/api/workspaces/${workspace.workspace_id}/members?userId=${removeMemberTarget.user_id}`,
         { method: "DELETE" }
       );
@@ -539,7 +548,7 @@ export function MasterDataTab({
             </h3>
 
             {isAdmin && (
-              <form onSubmit={handleAddMember} className="flex flex-wrap gap-2">
+              <form id="member-add-form" onSubmit={handleAddMember} className="flex flex-wrap gap-2">
                 <input
                   type="email"
                   required
@@ -558,6 +567,7 @@ export function MasterDataTab({
                 </select>
                 <button
                   type="submit"
+                  disabled={submitting}
                   className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
                 >
                   Tambah

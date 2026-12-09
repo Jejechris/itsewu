@@ -11,7 +11,7 @@ function load(file, overrides = {}) {
   const exports = {};
   vm.runInNewContext(code, {
     exports, require: name => overrides[name] || require(name),
-    process, globalThis: {}, performance, Response, Request, Headers,
+    process, globalThis: {}, performance, Response, Request, Headers, Buffer,
     setTimeout, clearTimeout, AbortController,
     document: { querySelector: () => null, getElementById: () => null },
     fetch: (...args) => overrides.fetch(...args),
@@ -137,7 +137,7 @@ const setup = load('src/lib/workspace-setup.ts');
 test('registration creates an account and session, with no implicit workspace', async () => {
   const queries = [], sessions = [];
   const route = load('src/app/api/auth/register/route.ts', {
-    '@/lib/db': { withTransaction: async (_, run) => run({ query: async (sql) => {
+    '@/lib/db': { withSqlTrace: fn => fn, withTransaction: async (_, run) => run({ query: async (sql) => {
       queries.push(sql); return { rows: [{ user_id: 42, nama: 'Siswa Baru', email: 'baru@example.test' }] };
     } }) },
     '@/lib/auth': { setSessionCookie: async id => sessions.push(id) },
@@ -292,6 +292,7 @@ test('reset from step three resets both simulation panels to step one', async ()
   const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
   const common = {
     '@/lib/simulation-state': state,
+    '@/lib/demo-flow': load('src/lib/demo-flow.ts'),
     '@/lib/sql-tour': { endTourTrace() {}, beginTourTrace() {} },
     './SqlResultView': { SqlResultView: () => null },
     './ui/SlideOverSheet': { SlideOverSheet: 'section' },
@@ -305,14 +306,14 @@ test('reset from step three resets both simulation panels to step one', async ()
   const third = nodes(tourTree).find(n => n.type === 'button' && n.props.title?.startsWith('3.'));
   third.props.onClick();
   tourTree = harnesses[0].render(overlay, props);
-  assert.match(label(tourTree), /Langkah 3\/9/);
+  assert.match(label(tourTree), /Langkah 3\/29/);
   let inspectorTree = harnesses[1].render(inspector, props);
   const thirdFlow = nodes(inspectorTree).find(n => n.type === 'button' && label(n).includes('#3'));
   thirdFlow.props.onClick();
   inspectorTree = harnesses[1].render(inspector, props);
   assert.match(label(inspectorTree), /Langkah 3\/8/);
   state.announceSimulationReset();
-  assert.match(label(harnesses[0].render(overlay, props)), /Langkah 1\/9/);
+  assert.match(label(harnesses[0].render(overlay, props)), /Langkah 1\/29/);
   assert.match(label(harnesses[1].render(inspector, props)), /Langkah 1\/8/);
 });
 
@@ -334,7 +335,7 @@ test('new user chooses and reviews workspace before any API call; double confirm
   const Component = load('src/components/WorkspaceOnboarding.tsx', {
     react: harness.react,
     '@/lib/workspace-setup': setup,
-    '@/lib/sql-tour': { tourFetch: async (_, init) => {
+    '@/lib/sql-tour': { useTourAction() {}, finishTourAction() {}, tourFetch: async (_, init) => {
       calls.push(JSON.parse(init.body));
       await new Promise(r => { release = r; });
       return Response.json({ workspace: { workspace_id: 27 } }, { status: 201 });
@@ -388,4 +389,205 @@ test('inspector ignores an actual in-flight step response after a reset event', 
   tree = harness.render(Component, props);
   assert.match(label(tree), /Langkah 1\/8/);
   assert.equal(nodes(tree).some(n => n.type === 'result-view'), false);
+});
+
+test('demo recovery token is scoped, expires and rejects tampering or malformed signatures', () => {
+  const access = load('src/lib/demo-access.ts');
+  const token = access.createDemoAccess(1000);
+  assert.equal(access.verifyDemoAccess(token, 2000), true);
+  assert.equal(access.verifyDemoAccess(token, 86401000), false);
+  assert.equal(access.verifyDemoAccess(token + '0', 2000), false);
+  assert.equal(access.verifyDemoAccess(token.split('.')[0] + '.' + 'é'.repeat(64), 2000), false);
+  assert.equal(access.verifyDemoAccess(undefined), false);
+});
+
+function dataRoute({ admin = true, empty = false } = {}) {
+  const jar = new Map();
+  const access = load('src/lib/demo-access.ts');
+  const actions = [];
+  let currentUser = admin ? { user_id: 1 } : null;
+  const route = load('src/app/api/demo-data/route.ts', {
+    'next/headers': { cookies: async () => ({ get: key => jar.has(key) ? { value: jar.get(key) } : undefined, set: (key, value) => jar.set(key, value) }) },
+    '@/lib/auth': { getSessionUser: async () => currentUser, clearSessionCookie: async () => { currentUser = null; } },
+    '@/lib/demo-access': access,
+    '@/lib/pg-error': { formatPgError: error => ({ message: error.message, status: 400 }) },
+    '@/lib/db': {
+      withSqlTrace: fn => fn,
+      dbQuery: async sql => ({ rows: sql.includes('NOT EXISTS') ? [{ empty }] : admin ? [{ one: 1 }] : [] }),
+      clearDemoDatabase: async () => { actions.push('clear'); empty = true; currentUser = null; return {}; },
+      resetDemoDatabase: async () => { actions.push('load'); empty = false; return {}; },
+    },
+  });
+  const request = (body, origin) => new (require('next/server').NextRequest)('https://example.test/api/demo-data', {
+    method: 'POST', body: JSON.stringify(body), headers: origin ? { origin } : {},
+  });
+  return { route, actions, request, jar };
+}
+
+test('emptying data retains a scoped recovery capability, allowing seed reload after every account was removed', async () => {
+  const { route, actions, request } = dataRoute();
+  assert.equal((await route.POST(request({ action: 'clear', confirm: 'KOSONGKAN' }))).status, 200);
+  const status = await (await route.GET()).json();
+  assert.equal(status.empty, true);
+  assert.equal(status.canManage, true);
+  assert.equal((await route.POST(request({ action: 'load' }))).status, 200);
+  assert.equal(actions.join(','), 'clear,load');
+});
+
+test('data maintenance requires admin/recovery access, explicit clear confirmation and matching origin', async () => {
+  const denied = dataRoute({ admin: false });
+  assert.equal((await denied.route.POST(denied.request({ action: 'load' }))).status, 403);
+  assert.equal(denied.actions.length, 0);
+  const allowed = dataRoute();
+  assert.equal((await allowed.route.POST(allowed.request({ action: 'clear' }))).status, 400);
+  assert.equal((await allowed.route.POST(allowed.request({ action: 'clear', confirm: 'KOSONGKAN' }, 'https://other.test'))).status, 403);
+  assert.equal(allowed.actions.length, 0);
+  const old = process.env.ALLOW_SQL_CONSOLE;
+  try {
+    process.env.ALLOW_SQL_CONSOLE = 'false';
+    assert.equal((await allowed.route.POST(allowed.request({ action: 'load' }))).status, 403);
+  } finally { if (old === undefined) delete process.env.ALLOW_SQL_CONSOLE; else process.env.ALLOW_SQL_CONSOLE = old; }
+});
+
+test('empty-data operation truncates all eleven tables atomically while retaining schema and views', async () => {
+  const queries = [];
+  class Pool { async connect() { return { query: async sql => { queries.push(sql); return { rows: [], rowCount: 0 }; }, release() {} }; } }
+  const db = load('src/lib/db.ts', { pg: { Pool } });
+  await db.clearDemoDatabase();
+  assert.equal(queries[0], 'BEGIN');
+  assert.equal(queries.at(-1), 'COMMIT');
+  const truncate = queries.find(sql => /TRUNCATE TABLE/.test(sql));
+  for (const table of ['users','workspaces','workspace_members','categories','details','transactions','budgets','financial_goals','goal_contributions','iuran','iuran_shares']) assert.match(truncate, new RegExp(`\\b${table}\\b`));
+  assert.match(truncate, /RESTART IDENTITY CASCADE/);
+  assert.equal(queries.some(sql => /DROP/.test(sql)), false);
+});
+
+test('registration SQL trace hides credential parameters', async () => {
+  const db = dbModule();
+  const handler = db.withSqlTrace(async () => {
+    await db.dbQuery('INSERT INTO users (nama, email, password_hash) VALUES ($1, $2, $3)', ['User', 'email', 'secret-hash']);
+    return Response.json({ ok: true });
+  });
+  const body = await (await handler(traced())).json();
+  assert.equal(JSON.stringify(body).includes('secret-hash'), false);
+  assert.match(JSON.stringify(body), /disembunyikan/);
+});
+
+test('new-user tutorial visits core menus and can be completed or skipped', () => {
+  const harness = hookHarness();
+  const visited = [];
+  let dismissed = 0;
+  const Component = load('src/components/GettingStartedTutorial.tsx', {
+    react: harness.react,
+    __globals: { setTimeout: () => 0, clearTimeout() {} },
+  }).GettingStartedTutorial;
+  const props = { open: true, workspace: { tipe: 'PERSONAL', nama: 'Baru' }, onNavigate: tab => visited.push(tab), onDone: () => dismissed++ };
+  let tree = harness.render(Component, props);
+  assert.match(label(tree), /Saldo dimulai dari nol/);
+  nodes(tree).find(n => n.type === 'button' && label(n) === 'Lewati tutorial').props.onClick();
+  assert.equal(dismissed, 1);
+  for (let i = 0; i < 5; i++) {
+    nodes(tree).find(n => n.type === 'button' && label(n).includes('Berikutnya')).props.onClick();
+    tree = harness.render(Component, props);
+  }
+  nodes(tree).find(n => n.type === 'button' && label(n).includes('Mulai mencatat')).props.onClick();
+  assert.equal(dismissed, 2);
+  assert.equal(visited.join(','), 'overview,transactions,budgets,special,master,reports');
+});
+
+test('autoplay builds the complete core flow from an empty database and restores seeds at the end', async () => {
+  const harness = hookHarness();
+  const target = new EventTarget(); target.confirm = () => true; target.innerWidth = 1200;
+  const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
+  const flow = load('src/lib/demo-flow.ts');
+  const accounts = new Map();
+  const budgets = new Set();
+  let current = null, active = null, selectedKind, stagedName, memberAdded = false, pending = 0, dues = false;
+  const actions = [];
+  const dataActions = [];
+  const navigate = async ({ workspaceName }) => {
+    assert.ok(accounts.get(current)?.has(workspaceName), `workspace ${workspaceName} must be created and accessible to ${current}`);
+    active = workspaceName;
+  };
+  const bridge = {
+    beginTourTrace() {}, endTourTrace: () => [],
+    tourFetch: async () => Response.json({ ok: false, code: '23514', constraint: 'chk_transactions_amount_pos' }),
+    runTourAction: async (name, auto, signal, payload = {}) => {
+      assert.equal(auto, true); assert.equal(signal.aborted, false);
+      actions.push(name);
+      if (name === 'register') { assert.equal(accounts.has(payload.email), false); accounts.set(payload.email, new Set()); current = payload.email; }
+      else if (name === 'login') { assert.ok(accounts.has(payload.email)); current = payload.email; }
+      else if (name === 'choose-workspace') selectedKind = payload.kind;
+      else if (name === 'configure-workspace') { assert.equal(selectedKind, 'PERSONAL'); stagedName = payload.workspaceName; }
+      else if (name === 'confirm-workspace') { assert.ok(stagedName); accounts.get(current).add(stagedName); active = stagedName; }
+      else if (name === 'budget-create') budgets.add(payload.category);
+      else if (name === 'shift-limit') { assert.ok(budgets.has('Makan') && budgets.has('Transportasi')); }
+      else if (name === 'create-org') accounts.get(current).add(payload.workspaceName);
+      else if (name === 'add-member') { assert.equal(current, flow.DEMO_OWNER.email); assert.ok(accounts.has(payload.email)); accounts.get(payload.email).add(active); memberAdded = true; }
+      else if (name === 'insert-tx' && active === flow.ORG_DEMO) { assert.equal(current, flow.DEMO_MEMBER.email); assert.equal(memberAdded, true); pending++; }
+      else if (name === 'org-approval') { assert.equal(current, flow.DEMO_OWNER.email); assert.equal(pending, 1); pending--; }
+      else if (name === 'iuran-create') { assert.equal(memberAdded, true); dues = true; }
+      else if (name === 'iuran-lunas') { assert.equal(dues, true); dues = false; }
+    },
+  };
+  let empty = false;
+  const fetch = async (url, init) => {
+    assert.equal(url, '/api/demo-data');
+    if (init?.method === 'POST') {
+      const body = JSON.parse(init.body); dataActions.push(body.action);
+      if (body.action === 'clear') { accounts.clear(); empty = true; }
+      else { assert.equal(pending, 0); assert.equal(dues, false); empty = false; accounts.clear(); }
+      return Response.json({ ok: true });
+    }
+    return Response.json({ empty, canManage: true });
+  };
+  const Component = load('src/components/SqlTourOverlay.tsx', {
+    react: harness.react,
+    '@/lib/simulation-state': state, '@/lib/demo-flow': flow, '@/lib/sql-tour': bridge,
+    './SqlResultView': { SqlResultView: 'result-view' }, fetch,
+    __globals: { window: target, Event, setTimeout: fn => { queueMicrotask(fn); return 0; }, clearTimeout() {} },
+  }).SqlTourOverlay;
+  const props = {
+    open: true, workspaces: [], isAuthenticated: true, onClose() {},
+    onShowLogin: async () => { current = null; },
+    onNavigateUi: navigate, onOpenTransaction() {}, onDatabaseMutated: async () => { assert.ok(current); },
+    onDemoReset: async () => { current = null; state.announceSimulationReset(); },
+  };
+  let tree = harness.render(Component, props);
+  nodes(tree).find(n => n.type === 'button' && label(n).includes('Auto-Play')).props.onClick();
+  for (let i = 0; i < 100; i++) { await new Promise(setImmediate); if (dataActions.includes('load')) break; }
+  assert.ok(actions.length, label(harness.render(Component, props)));
+  assert.equal(actions.filter(a => a === 'register').length, 2);
+  assert.equal(actions.filter(a => a === 'confirm-workspace').length, 2);
+  assert.equal(actions.includes('org-approval'), true);
+  assert.equal(actions.includes('iuran-lunas'), true);
+  assert.equal(dataActions.join(','), 'clear,load');
+  tree = harness.render(Component, props);
+  assert.match(label(tree), /Demo selesai. Seed berhasil dimuat kembali/);
+  assert.match(label(tree), /Langkah 1\/29/);
+});
+
+test('closing during autoplay preflight prevents hidden execution and does not lock autoplay after reopening', async () => {
+  const harness = hookHarness();
+  const target = new EventTarget(); target.innerWidth = 1200; target.confirm = () => true;
+  const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
+  let release, delay = true, actions = 0;
+  const fetch = async () => { if (delay) await new Promise(r => { release = r; }); return Response.json({ empty: true }); };
+  const Component = load('src/components/SqlTourOverlay.tsx', {
+    react: harness.react, '@/lib/simulation-state': state, '@/lib/demo-flow': load('src/lib/demo-flow.ts'),
+    '@/lib/sql-tour': { beginTourTrace() {}, endTourTrace: () => [], runTourAction: async () => { actions++; throw new Error('test stop'); } },
+    './SqlResultView': { SqlResultView: 'result-view' }, fetch, __globals: { window: target, Event },
+  }).SqlTourOverlay;
+  const props = { open: true, onShowLogin: async () => {}, onDemoReset: async () => {}, onClose() {} };
+  let tree = harness.render(Component, props);
+  nodes(tree).find(n => n.type === 'button' && label(n).includes('Auto-Play')).props.onClick();
+  harness.render(Component, { ...props, open: false });
+  release();
+  await new Promise(setImmediate);
+  assert.equal(actions, 0);
+  delay = false;
+  tree = harness.render(Component, props);
+  nodes(tree).find(n => n.type === 'button' && label(n).includes('Auto-Play')).props.onClick();
+  for (let i = 0; i < 10 && !actions; i++) await new Promise(setImmediate);
+  assert.equal(actions, 1);
 });

@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Building2, Check, Loader2, LogOut, UserRound, Wallet } from "lucide-react";
 import type { UserInfo } from "@/types/itsewu";
 import { starterCategories, type WorkspaceKind } from "@/lib/workspace-setup";
-import { tourFetch } from "@/lib/sql-tour";
+import { useTourAction, finishTourAction, submitTourForm, tourFetch } from "@/lib/sql-tour";
 
 export function WorkspaceOnboarding({ user, onCreated, onLogout }: {
   user: UserInfo;
@@ -28,13 +28,24 @@ export function WorkspaceOnboarding({ user, onCreated, onLogout }: {
     setName(value === "PERSONAL" ? `Keuangan Pribadi ${user.nama.split(" ")[0]}` : "");
     setError(null);
   }
+  useTourAction("choose-workspace", payload => {
+    setStep(0); choose(payload.kind === "ORGANISASI" ? "ORGANISASI" : "PERSONAL");
+  }, () => submitTourForm("workspace-onboarding-form"));
+  useTourAction("configure-workspace", payload => {
+    setStep(1); setName(String(payload.workspaceName || "Keuangan Siswa Demo"));
+    setMode("AJUKAN"); setDues(true); setStarters(true);
+  }, () => submitTourForm("workspace-onboarding-form"));
+  useTourAction("confirm-workspace", () => { setStep(2); }, () => submitTourForm("workspace-onboarding-form"));
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     if (step < 2) {
       if (!kind) { setError("Pilih jenis workspace untuk melanjutkan."); return; }
       if (step === 1 && !name.trim()) { setError("Beri nama workspace kamu terlebih dahulu."); return; }
-      setStep(step + 1); return;
+      setStep(step + 1);
+      finishTourAction(step === 0 ? "choose-workspace" : "configure-workspace");
+      return;
     }
     if (lock.current) return;
     lock.current = true; setSaving(true);
@@ -49,7 +60,8 @@ export function WorkspaceOnboarding({ user, onCreated, onLogout }: {
         createdId.current = data.workspace.workspace_id;
       }
       await onCreated(createdId.current!);
-    } catch (err) { setError(err instanceof Error ? err.message : "Koneksi terputus. Coba kembali."); }
+      finishTourAction("confirm-workspace");
+    } catch (err) { finishTourAction("confirm-workspace", err); setError(err instanceof Error ? err.message : "Koneksi terputus. Coba kembali."); }
     finally { lock.current = false; setSaving(false); }
   }
 
@@ -70,7 +82,7 @@ export function WorkspaceOnboarding({ user, onCreated, onLogout }: {
             </li>
           ))}
         </ol>
-        <form onSubmit={submit} className="rounded-3xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:p-8 shadow-sm space-y-6">
+        <form id="workspace-onboarding-form" onSubmit={submit} className="rounded-3xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 sm:p-8 shadow-sm space-y-6">
           {error && <p role="alert" className="rounded-xl p-3 text-sm bg-[var(--status-danger-bg)] text-[var(--status-danger)]">{error}</p>}
           {step === 0 && <fieldset>
             <legend className="text-lg font-semibold mb-1">Untuk apa workspace pertamamu?</legend>
