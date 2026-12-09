@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "fs";
 import path from "path";
 import { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
@@ -12,6 +13,21 @@ export interface SqlLogEntry {
   rowCount: number | null;
   status: "OK" | "ERROR";
   error?: string;
+}
+
+const requestTrace = new AsyncLocalStorage<SqlLogEntry[]>();
+export function withSqlTrace<A extends unknown[]>(handler: (...args: A) => Promise<Response>) {
+  return async (...args: A): Promise<Response> => requestTrace.run([], async () => {
+    const response = await handler(...args);
+    // Trace is opt-in and disabled along with the demo SQL console.
+    const req = args[0] as Request | undefined;
+    if (process.env.ALLOW_SQL_CONSOLE === "false" || req?.headers?.get("x-itsewu-tour") !== "1") return response;
+    if (!response.headers.get("content-type")?.includes("application/json")) return response;
+    const body = await response.json();
+    return new Response(JSON.stringify({ ...body, __sqlTrace: requestTrace.getStore() ?? [] }), {
+      status: response.status, headers: response.headers,
+    });
+  });
 }
 
 const globalForPg = globalThis as unknown as {
@@ -52,7 +68,7 @@ function getLogStore(): SqlLogEntry[] {
 function pushLog(entry: Omit<SqlLogEntry, "id" | "timestamp">) {
   const store = getLogStore();
   globalForPg.itsewuLogSeq = (globalForPg.itsewuLogSeq ?? 0) + 1;
-  store.unshift({
+  const log = {
     ...entry,
     id: globalForPg.itsewuLogSeq,
     timestamp: new Date().toLocaleTimeString("id-ID", {
@@ -60,7 +76,9 @@ function pushLog(entry: Omit<SqlLogEntry, "id" | "timestamp">) {
       minute: "2-digit",
       second: "2-digit",
     }),
-  });
+  };
+  requestTrace.getStore()?.push(log);
+  store.unshift(log);
   if (store.length > 40) {
     store.length = 40;
   }

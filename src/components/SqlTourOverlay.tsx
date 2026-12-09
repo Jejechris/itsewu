@@ -1,5 +1,6 @@
 "use client";
 
+import { runTourAction, beginTourTrace, endTourTrace, tourFetch, type TourLog } from "@/lib/sql-tour";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -32,7 +33,8 @@ interface SqlTourOverlayProps {
   isAuthenticated: boolean;
   workspaces: WorkspaceInfo[];
   onClose: () => void;
-  onLoginDemo: () => Promise<void>;
+  onShowLogin: () => Promise<void>;
+  onOpenTransaction: () => void;
   onLogoutToLogin: () => Promise<void>;
   onNavigateUi: (target: {
     workspaceName?: string;
@@ -56,192 +58,15 @@ interface TourStepDef {
 }
 
 const TOUR_STEPS: TourStepDef[] = [
-  {
-    id: "login",
-    stepNumber: 1,
-    phase: "Login & Auth",
-    title: "Masuk Akun Uji (Case-Insensitive)",
-    uiActionLabel: "UI: Login senna@its.ac.id → Masuk ke Dashboard",
-    explanation:
-      "Aplikasi mencari akun lewat index unik uq_users_email_lower (LOWER(email)), memverifikasi sandi, lalu mengarahkan UI masuk ke ruang kerja Jesen.",
-    requiresLogin: true,
-    sql: `SELECT user_id, nama, email, created_at
-FROM users
-WHERE LOWER(email) = LOWER('SENNA@ITS.AC.ID');`,
-  },
-  {
-    id: "workspaces",
-    stepNumber: 2,
-    phase: "Unified Workspace",
-    title: "Muat Workspace Personal & Organisasi",
-    uiActionLabel: "UI: Sidebar Workspace Switcher (Deep Pine)",
-    explanation:
-      "Satu tabel workspaces melayani mode PERSONAL dan ORGANISASI. Query JOIN ini memuat semua ruang kerja milik Jesen beserta perannya.",
-    workspaceName: "Keuangan Pribadi Jesen",
-    tab: "overview",
-    sql: `SELECT w.workspace_id, w.nama, w.tipe, w.mode_anggota, w.iuran_aktif, wm.role
-FROM workspaces w
-JOIN workspace_members wm ON wm.workspace_id = w.workspace_id
-JOIN users u              ON u.user_id = wm.user_id
-WHERE LOWER(u.email) = 'senna@its.ac.id'
-ORDER BY w.workspace_id;`,
-  },
-  {
-    id: "cashflow",
-    stepNumber: 3,
-    phase: "3NF & VIEW",
-    title: "Hitung Saldo Bersih via v_cashflow_workspace",
-    uiActionLabel: "UI: Kartu Saldo Bersih di Beranda",
-    explanation:
-      "Saldo tidak disimpan di kolom tabel (menjaga 3NF), melainkan dihitung real-time dari transaksi APPROVED oleh VIEW v_cashflow_workspace.",
-    workspaceName: "Keuangan Pribadi Jesen",
-    tab: "overview",
-    sql: `SELECT workspace_id, nama_workspace, total_income, total_expense, total_setoran, saldo_bersih
-FROM v_cashflow_workspace
-ORDER BY workspace_id;`,
-  },
-  {
-    id: "insert-tx",
-    stepNumber: 4,
-    phase: "Catat + Composite FK",
-    title: "Inject Pengeluaran Baru (Saldo UI Berubah)",
-    uiActionLabel: "UI: Beranda → Saldo & Mutasi Terbaru berubah live",
-    explanation:
-      "Menyisipkan pengeluaran Rp25.000 (Makan → Kantin ITS). Composite FK memvalidasi kecocokan rincian & kategori, lalu Saldo di Beranda langsung berkurang.",
-    workspaceName: "Keuangan Pribadi Jesen",
-    tab: "overview",
-    sql: `INSERT INTO transactions (
-  category_id, detail_id, tipe, amount, tanggal, keterangan,
-  status, created_by, approved_by, approved_at
-)
-SELECT
-  c.category_id, d.detail_id, 'EXPENSE', 25000.00, CURRENT_DATE,
-  '[Simulasi] Beli kopi Kantin ITS', 'APPROVED', u.user_id, u.user_id, NOW()
-FROM workspaces w
-JOIN categories c ON c.workspace_id = w.workspace_id AND c.nama = 'Makan'
-JOIN details d    ON d.category_id = c.category_id AND d.nama = 'Kantin ITS'
-JOIN users u      ON LOWER(u.email) = 'senna@its.ac.id'
-WHERE w.nama = 'Keuangan Pribadi Jesen'
-RETURNING transaction_id, tipe, amount, keterangan, status;`,
-  },
-  {
-    id: "shift-limit",
-    stepNumber: 5,
-    phase: "Transaksi ACID",
-    title: "Geser Limit Pocket (BEGIN ... COMMIT)",
-    uiActionLabel: "UI: Tab Limit Pocket → Transportasi & Hiburan berubah",
-    explanation:
-      "Memindahkan Rp50.000 dari Transportasi ke Hiburan & Nongkrong dalam satu blok ACID. Kedua UPDATE sukses serentak dan kartu Limit di UI langsung berubah.",
-    workspaceName: "Keuangan Pribadi Jesen",
-    tab: "budgets",
-    sql: `BEGIN;
-  UPDATE budgets b
-  SET limit_amount = limit_amount - 50000
-  FROM categories c JOIN workspaces w ON w.workspace_id = c.workspace_id
-  WHERE b.category_id = c.category_id
-    AND w.nama = 'Keuangan Pribadi Jesen' AND c.nama = 'Transportasi';
-
-  UPDATE budgets b
-  SET limit_amount = limit_amount + 50000
-  FROM categories c JOIN workspaces w ON w.workspace_id = c.workspace_id
-  WHERE b.category_id = c.category_id
-    AND w.nama = 'Keuangan Pribadi Jesen' AND c.nama = 'Hiburan & Nongkrong';
-COMMIT;
-
-SELECT nama_kategori, limit_amount, realisasi, sisa_limit, status_anggaran
-FROM v_status_budget
-WHERE nama_workspace = 'Keuangan Pribadi Jesen'
-ORDER BY budget_id;`,
-  },
-  {
-    id: "org-approval",
-    stepNumber: 6,
-    phase: "Mode Organisasi",
-    title: "Pindah Organisasi (Navy) & Approval Transaksi",
-    uiActionLabel: "UI: Tema berubah ke Institutional Navy → Tab Transaksi",
-    explanation:
-      "UI otomatis berpindah ke Panitia Acara Schematics (tema Navy). Member mengajukan PENDING lalu Admin menyetujui (APPROVED) lengkap dengan audit trail.",
-    workspaceName: "Panitia Acara Schematics",
-    tab: "transactions",
-    sql: `WITH pengajuan AS (
-  INSERT INTO transactions (
-    category_id, detail_id, tipe, amount, tanggal, keterangan,
-    status, created_by, approved_by, approved_at
-  )
-  SELECT c.category_id, d.detail_id, 'EXPENSE', 75000.00, CURRENT_DATE,
-         '[Simulasi] Pengajuan snack rapat', 'PENDING', u.user_id, NULL, NULL
-  FROM workspaces w
-  JOIN categories c ON c.workspace_id = w.workspace_id AND c.nama = 'Konsumsi'
-  JOIN details d    ON d.category_id = c.category_id AND d.nama = 'Snack Peserta'
-  JOIN users u      ON LOWER(u.email) = 'rafie@its.ac.id'
-  WHERE w.nama = 'Panitia Acara Schematics'
-  RETURNING transaction_id
-)
-UPDATE transactions t
-SET status      = 'APPROVED',
-    approved_by = (SELECT user_id FROM users WHERE LOWER(email) = 'senna@its.ac.id'),
-    approved_at = NOW()
-FROM pengajuan p
-WHERE t.transaction_id = p.transaction_id
-RETURNING t.transaction_id, t.status, t.created_by, t.approved_by, t.keterangan;`,
-  },
-  {
-    id: "iuran-lunas",
-    stepNumber: 7,
-    phase: "Relasi 1:1 Iuran",
-    title: "Pelunasan Iuran Atomik (Tautan 1:1 Kas)",
-    uiActionLabel: "UI: Tab Iuran Kas → Status Nadia berubah LUNAS",
-    explanation:
-      "Saat menandai Nadia LUNAS, transaksi INCOME dan pembaruan iuran_shares.transaction_id (UNIQUE 1:1) diproses atomik dan langsung terlihat di daftar Iuran.",
-    workspaceName: "Panitia Acara Schematics",
-    tab: "special",
-    sql: `BEGIN;
-  WITH trx_lunas AS (
-    INSERT INTO transactions (
-      category_id, detail_id, tipe, amount, tanggal, keterangan,
-      status, created_by, approved_by, approved_at
-    )
-    SELECT i.category_id, NULL, 'INCOME', i.amount_per_member, CURRENT_DATE,
-           '[Simulasi] Pelunasan ' || i.nama || ' - ' || u_p.nama,
-           'APPROVED', u_a.user_id, u_a.user_id, NOW()
-    FROM iuran i
-    JOIN users u_a ON LOWER(u_a.email) = 'senna@its.ac.id'
-    JOIN users u_p ON LOWER(u_p.email) = 'nadia@its.ac.id'
-    JOIN iuran_shares ishare ON ishare.iuran_id = i.iuran_id AND ishare.user_id = u_p.user_id
-    WHERE i.nama = 'Iuran Kas Panitia Nov 2026'
-      AND ishare.status = 'BELUM'
-    RETURNING transaction_id
-  )
-  UPDATE iuran_shares ishare
-  SET status = 'LUNAS',
-      transaction_id = (SELECT transaction_id FROM trx_lunas)
-  FROM iuran i, users u
-  WHERE ishare.iuran_id = i.iuran_id
-    AND ishare.user_id = u.user_id
-    AND i.nama = 'Iuran Kas Panitia Nov 2026'
-    AND LOWER(u.email) = 'nadia@its.ac.id'
-    AND ishare.status = 'BELUM'
-    AND EXISTS (SELECT 1 FROM trx_lunas);
-COMMIT;
-
-SELECT i.nama AS nama_iuran, u.nama AS peserta, ishare.status, ishare.transaction_id
-FROM iuran_shares ishare
-JOIN iuran i ON i.iuran_id = ishare.iuran_id
-JOIN users u ON u.user_id = ishare.user_id
-WHERE i.nama = 'Iuran Kas Panitia Nov 2026'
-  AND LOWER(u.email) = 'nadia@its.ac.id';`,
-  },
-  {
-    id: "negative-test",
-    stepNumber: 8,
-    phase: "Uji Constraint",
-    title: "Negative Test: Tolak Nominal Negatif (-50rb)",
-    uiActionLabel: "UI: Beranda Personal + Pembuktian Error 23514",
-    explanation:
-      "Membuktikan integritas database: suntikan nominal negatif ditolak langsung oleh CHECK constraint chk_transactions_amount_pos (SQLSTATE 23514).",
-    workspaceName: "Keuangan Pribadi Jesen",
-    tab: "overview",
-    expectError: true,
+  { id: "login", stepNumber: 1, phase: "Login & Auth", title: "Masuk melalui form login", uiActionLabel: "Isi akun → Masuk ke ruang kerja", explanation: "Form login asli diisi akun demo. Tekan tombol Masuk pada form; setelah autentikasi berhasil dashboard terbuka dan SQL aktual ditampilkan.", sql: "" },
+  { id: "workspaces", stepNumber: 2, phase: "Unified Workspace", title: "Buka workspace personal", uiActionLabel: "Workspace → Keuangan Pribadi Jesen", explanation: "Aplikasi memuat data workspace beserta hak akses melalui API asli. Log berikut berasal dari request halaman ini.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", sql: "" },
+  { id: "cashflow", stepNumber: 3, phase: "3NF & VIEW", title: "Lihat ringkasan saldo", uiActionLabel: "Beranda → Saldo bersih", explanation: "Saldo dihitung dari VIEW, bukan kolom saldo terpisah. Data dimuat ulang melalui API aplikasi untuk memperlihatkan query yang sesungguhnya.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", sql: "" },
+  { id: "insert-tx", stepNumber: 4, phase: "Catat + Composite FK", title: "Catat pengeluaran lewat form", uiActionLabel: "Catat transaksi → Simpan transaksi", explanation: "Form asli dibuka dengan Makan / Kantin ITS / Rp25.000. Periksa atau ubah isian lalu tekan Simpan transaksi. Saldo dan mutasi diperbarui setelah API berhasil.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", sql: "" },
+  { id: "shift-limit", stepNumber: 5, phase: "Transaksi ACID", title: "Geser limit melalui form pocket", uiActionLabel: "Limit pocket → Geser batas", explanation: "Form geser limit asli memindahkan Rp50.000 dari Transportasi ke Hiburan & Nongkrong. Simpan form untuk melihat BEGIN, UPDATE, dan COMMIT aktual.", workspaceName: "Keuangan Pribadi Jesen", tab: "budgets", sql: "" },
+  { id: "org-approval", stepNumber: 6, phase: "Mode Organisasi", title: "Setujui pengajuan anggota", uiActionLabel: "Organisasi → Transaksi → Setujui", explanation: "Workspace berpindah ke Panitia Acara Schematics. Pengajuan PENDING yang tersedia dibuka di detail transaksi asli. Tekan Setujui untuk menampilkan perubahan status dan audit SQL.", workspaceName: "Panitia Acara Schematics", tab: "transactions", sql: "" },
+  { id: "iuran-lunas", stepNumber: 7, phase: "Relasi 1:1 Iuran", title: "Konfirmasi pelunasan iuran", uiActionLabel: "Iuran kas → Ya, tandai lunas", explanation: "Dialog konfirmasi asli dibuka untuk peserta yang belum membayar. Konfirmasikan untuk membuat pemasukan dan menautkannya ke iuran secara atomik.", workspaceName: "Panitia Acara Schematics", tab: "special", sql: "" },
+  { id: "reports", stepNumber: 8, phase: "Laporan", title: "Tinjau hasil di laporan", uiActionLabel: "Organisasi → Laporan", explanation: "Laporan asli menampilkan dampak transaksi dan pelunasan. Query analitik aktual tampil bersama hasil UI.", workspaceName: "Panitia Acara Schematics", tab: "reports", sql: "" },
+  { id: "negative-test", stepNumber: 9, phase: "Uji Constraint", title: "Uji khusus: tolak nominal negatif", uiActionLabel: "Pengujian database di luar form normal", explanation: "Form normal mencegah nominal negatif. Langkah khusus ini memakai konsol SQL untuk membuktikan PostgreSQL juga menolaknya. Hanya SQLSTATE 23514 dengan constraint nominal yang dihitung lulus.", workspaceName: "Keuangan Pribadi Jesen", tab: "overview", expectError: true,
     sql: `INSERT INTO transactions (
   category_id, detail_id, tipe, amount, tanggal, keterangan,
   status, created_by, approved_by, approved_at
@@ -254,12 +79,16 @@ JOIN users u      ON LOWER(u.email) = 'senna@its.ac.id'
 WHERE w.nama = 'Keuangan Pribadi Jesen';`,
   },
 ];
+const passed = (step: TourStepDef, result?: ConsoleResultState) => Boolean(result && (step.expectError
+  ? !result.ok && result.code === "23514" && result.constraint === "chk_transactions_amount_pos"
+  : result.ok));
 
 export function SqlTourOverlay({
   open,
   isAuthenticated,
   onClose,
-  onLoginDemo,
+  onShowLogin,
+  onOpenTransaction,
   onLogoutToLogin,
   onNavigateUi,
   onDatabaseMutated,
@@ -273,111 +102,106 @@ export function SqlTourOverlay({
   const [results, setResults] = useState<Record<string, ConsoleResultState>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const abortRef = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
+  const live = useRef({ onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated });
+  live.current = { onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated };
+  const [logs, setLogs] = useState<Record<string, TourLog[]>>({});
+  const [waiting, setWaiting] = useState(false);
 
   useEffect(() => {
     if (!open) {
       abortRef.current = true;
+      controllerRef.current?.abort();
       setAutoPlaying(false);
     }
   }, [open]);
+
+  useEffect(() => () => { controllerRef.current?.abort(); }, []);
 
   if (!open) return null;
 
   const step = TOUR_STEPS[stepIdx] ?? TOUR_STEPS[0];
   const currentRes = results[step.id];
-  const passedCount = TOUR_STEPS.filter((s) => {
-    const r = results[s.id];
-    if (!r) return false;
-    return s.expectError ? !r.ok : r.ok;
-  }).length;
+  const passedCount = TOUR_STEPS.filter(s => passed(s, results[s.id])).length;
 
-  async function runStepAt(index: number) {
+  async function runStepAt(index: number, automatic = false): Promise<boolean> {
+    if (busyRef.current) return false;
     const targetStep = TOUR_STEPS[index];
-    if (!targetStep) return;
-
-    setStepIdx(index);
-    setRunning(true);
-    setNotice(null);
-
+    if (!targetStep) return false;
+    busyRef.current = true;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setStepIdx(index); setRunning(true); setNotice(null);
+    beginTourTrace();
     try {
-      // 1. Handle UI state/navigation for this step
-      if (targetStep.requiresLogin && !isAuthenticated) {
-        await onLoginDemo();
-      } else if (targetStep.workspaceName || targetStep.tab) {
-        if (!isAuthenticated) {
-          await onLoginDemo();
-        }
-        await onNavigateUi({
-          workspaceName: targetStep.workspaceName,
-          tab: targetStep.tab,
+      if (targetStep.id === "login") {
+        // Always show the real login screen, even when starting from inside the app.
+        await live.current.onShowLogin();
+      } else {
+        const session = await tourFetch("/api/auth/session");
+        const data = await session.json();
+        if (!session.ok || !data.user) throw new Error("Jalankan langkah Login terlebih dahulu.");
+        await live.current.onNavigateUi({ workspaceName: targetStep.workspaceName, tab: targetStep.tab });
+      }
+      const interactive = ["login", "insert-tx", "shift-limit", "org-approval", "iuran-lunas"].includes(targetStep.id);
+      if (interactive) {
+        if (targetStep.id === "insert-tx") live.current.onOpenTransaction();
+        setWaiting(true);
+        if (window.innerWidth < 640) setMinimized(true);
+        setNotice(automatic ? "Perhatikan form asli. Aksi dilanjutkan otomatis setelah jeda." : "Lanjutkan dengan tombol pada form aplikasi. Panel menunggu hasil aksi kamu.");
+        await runTourAction(targetStep.id, automatic, controller.signal);
+      } else if (targetStep.expectError) {
+        const response = await tourFetch("/api/sql-logs", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sql: targetStep.sql, label: "[TUR] Uji CHECK nominal" }),
+          signal: controller.signal,
         });
+        const result = await response.json() as ConsoleResultState;
+        setResults(prev => ({ ...prev, [targetStep.id]: result }));
+        if (!passed(targetStep, result)) throw new Error(result.error || "Uji gagal: database tidak menolak nominal sesuai constraint yang diharapkan.");
+      } else {
+        await live.current.onDatabaseMutated();
       }
-
-      // 2. Execute step SQL directly on PostgreSQL
-      const res = await fetch("/api/sql-logs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sql: targetStep.sql,
-          label: `[TUR ${targetStep.stepNumber}/8] ${targetStep.title}`,
-        }),
-      });
-      const data = (await res.json()) as ConsoleResultState;
-      setResults((prev) => ({ ...prev, [targetStep.id]: data }));
-
-      // 3. Refresh UI data so background app updates immediately
-      if (data.ok && data.mutated) {
-        await onDatabaseMutated();
-      }
-    } catch (err) {
-      setResults((prev) => ({
-        ...prev,
-        [targetStep.id]: {
-          ok: false,
-          error: err instanceof Error ? err.message : "Gagal menjalankan langkah simulasi.",
-        },
-      }));
+      if (controller.signal.aborted) throw new Error("Simulasi dihentikan.");
+      if (!targetStep.expectError) setResults(prev => ({ ...prev, [targetStep.id]: { ok: true, mutated: interactive && targetStep.id !== "login" } }));
+      setNotice("Langkah selesai. SQL aktual dan perubahan UI dapat diperiksa sebelum lanjut.");
+      return true;
+    } catch (error) {
+      setResults(prev => ({ ...prev, [targetStep.id]: { ok: false, error: error instanceof Error ? error.message : "Langkah gagal." } }));
+      setNotice("Langkah dihentikan. Periksa pesan di atas lalu coba kembali.");
+      return false;
     } finally {
-      setRunning(false);
+      const trace = endTourTrace();
+      setLogs(prev => ({ ...prev, [targetStep.id]: trace }));
+      setWaiting(false); setMinimized(false); setRunning(false); busyRef.current = false;
     }
   }
 
   async function handleAutoPlay() {
-    if (autoPlaying) {
-      abortRef.current = true;
-      setAutoPlaying(false);
-      return;
+    if (autoPlaying || running) {
+      abortRef.current = true; controllerRef.current?.abort(); setAutoPlaying(false); return;
     }
-
-    abortRef.current = false;
-    setAutoPlaying(true);
-    setNotice(null);
-
-    const startFrom =
-      stepIdx === TOUR_STEPS.length - 1 && results[TOUR_STEPS[stepIdx].id] ? 0 : stepIdx;
-
+    abortRef.current = false; setAutoPlaying(true);
+    const startFrom = passedCount === TOUR_STEPS.length ? 0 : stepIdx;
+    let completed = true;
     for (let i = startFrom; i < TOUR_STEPS.length; i++) {
-      if (abortRef.current) break;
-      await runStepAt(i);
-      if (abortRef.current) break;
-      if (i < TOUR_STEPS.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1800));
-      }
+      if (abortRef.current || !(await runStepAt(i, true))) { completed = false; break; }
+      await new Promise(resolve => setTimeout(resolve, 2200));
     }
-
-    if (!abortRef.current) {
-      setNotice("Tur simulasi UI + SQL selesai! Klik Reset Seed untuk kembali ke awal.");
-    }
+    if (completed && !abortRef.current) setNotice("Simulasi selesai. Perubahan terlihat di aplikasi; SQL di setiap langkah berasal dari request aktual.");
     setAutoPlaying(false);
   }
 
   async function handleResetTour() {
-    if (resetting || autoPlaying) return;
+    if (resetting || autoPlaying || running) return;
+    if (!window.confirm("Reset menghapus data database yang terhubung dan mengembalikan seed demo. Lanjutkan?")) return;
     setResetting(true);
     setNotice(null);
     try {
       if (!isAuthenticated) {
-        await onLoginDemo();
+        setNotice("Masuk melalui langkah Login dahulu sebelum reset data.");
+        return;
       }
       const res = await fetch("/api/sql-logs", {
         method: "POST",
@@ -388,7 +212,7 @@ export function SqlTourOverlay({
         setNotice("Gagal mereset database demo.");
         return;
       }
-      setResults({});
+      setResults({}); setLogs({});
       setStepIdx(0);
       await onLogoutToLogin();
       setNotice("Data direset ke seed awal & UI kembali ke layar Login.");
@@ -406,7 +230,8 @@ export function SqlTourOverlay({
       exit={{ opacity: 0, y: 16, scale: 0.98 }}
       transition={{ duration: 0.18 }}
       aria-label="Tur Simulasi UI dan SQL"
-      className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-50 w-[min(94vw,440px)] rounded-2xl border border-[var(--accent-border)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_20px_50px_rgba(17,24,39,0.22)] overflow-hidden"
+      aria-busy={running}
+      className={`fixed ${waiting ? "top-3 sm:top-auto sm:bottom-5" : "bottom-3 sm:bottom-5"} left-3 sm:left-5 z-[80] w-[min(94vw,400px)] rounded-2xl border border-[var(--accent-border)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_20px_50px_rgba(17,24,39,0.22)] overflow-hidden`}
     >
       {/* Top Bar */}
       <div className="px-3.5 py-2.5 bg-[var(--accent)] text-white flex items-center justify-between gap-2">
@@ -440,6 +265,7 @@ export function SqlTourOverlay({
             type="button"
             onClick={() => {
               abortRef.current = true;
+              controllerRef.current?.abort();
               setAutoPlaying(false);
               onClose();
             }}
@@ -460,14 +286,17 @@ export function SqlTourOverlay({
       </div>
 
       {!minimized ? (
-        <div className="p-3.5 space-y-3 max-h-[76dvh] overflow-y-auto">
+        <div className="p-3.5 space-y-3 max-h-[55dvh] sm:max-h-[65dvh] overflow-y-auto">
+          <p className="text-[11px] text-[var(--ink-muted)]">
+            Demo memakai form dan database aktif. Aksi simpan benar-benar mengubah data.
+          </p>
           {/* Step Dots */}
-          <div className="grid grid-cols-8 gap-1">
+          <div className="grid grid-cols-9 gap-1">
             {TOUR_STEPS.map((s, idx) => {
               const r = results[s.id];
               const isCurr = idx === stepIdx;
-              const ok = r ? (s.expectError ? !r.ok : r.ok) : false;
-              const err = r ? (s.expectError ? r.ok : !r.ok) : false;
+              const ok = passed(s, r);
+              const err = Boolean(r && !ok);
 
               return (
                 <button
@@ -519,24 +348,26 @@ export function SqlTourOverlay({
             >
               <span className="inline-flex items-center gap-1.5 font-semibold">
                 <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Query PostgreSQL
+                SQL aktual dari aksi UI
               </span>
               <span>{showSql ? "Sembunyikan" : "Tampilkan"}</span>
             </button>
             {showSql && (
               <pre className="px-3 pb-2.5 pt-1 font-mono text-[10.5px] text-[var(--ink-primary)] whitespace-pre-wrap break-all leading-relaxed max-h-36 overflow-auto border-t border-[var(--border-subtle)]">
-                {step.sql}
+                {logs[step.id]?.length ? logs[step.id].map(log =>
+                  `-- ${log.label} · ${log.status} · ${log.durationMs} ms\n${log.sql}\n-- Parameter: ${JSON.stringify(log.params)}${log.error ? `\n-- ${log.error}` : ""}`
+                ).join("\n\n") : (step.sql || "Jalankan langkah ini untuk melihat query SQL aktual dari request aplikasi.")}
               </pre>
             )}
           </div>
 
           {/* Live Execution Result */}
           {currentRes && (
-            <SqlResultView result={currentRes} expectError={step.expectError} compact />
+            <SqlResultView result={currentRes} expectError={Boolean(step.expectError && passed(step, currentRes))} compact />
           )}
 
           {notice && (
-            <div className="p-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] font-medium">
+            <div role="status" aria-live="polite" className="p-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] font-medium">
               {notice}
             </div>
           )}
@@ -564,7 +395,7 @@ export function SqlTourOverlay({
               </button>
               <button
                 type="button"
-                disabled={resetting || autoPlaying}
+                disabled={resetting || autoPlaying || running}
                 onClick={() => void handleResetTour()}
                 title="Reset seed & kembali ke layar Login"
                 className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--border-default)] text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
@@ -574,7 +405,7 @@ export function SqlTourOverlay({
                 ) : (
                   <RotateCcw className="w-3 h-3" />
                 )}
-                Reset
+                Reset database
               </button>
             </div>
 
@@ -590,7 +421,7 @@ export function SqlTourOverlay({
                 ) : (
                   <Play className="w-3.5 h-3.5" />
                 )}
-                Jalankan
+                {waiting ? "Menunggu form" : "Jalankan"}
               </button>
 
               <button
@@ -603,7 +434,7 @@ export function SqlTourOverlay({
                     : "bg-[var(--accent)] hover:bg-[var(--accent-hover)]"
                 }`}
               >
-                {autoPlaying ? (
+                {autoPlaying || running ? (
                   <>
                     <Pause className="w-3.5 h-3.5" />
                     Stop

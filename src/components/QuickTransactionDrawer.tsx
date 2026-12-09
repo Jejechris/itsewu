@@ -1,5 +1,6 @@
 "use client";
 
+import { tourFetch, useTourAction, finishTourAction, submitTourForm } from "@/lib/sql-tour";
 import { useEffect, useState } from "react";
 import { Mic, ClipboardPaste, ChevronRight } from "lucide-react";
 import type { CategoryItem, WorkspaceInfo } from "@/types/itsewu";
@@ -78,6 +79,14 @@ export function QuickTransactionDrawer({
   const selectedCat = matchingCategories.find((c) => String(c.category_id) === categoryId);
   const activeDetails = (selectedCat?.details ?? []).filter((d) => d.aktif);
 
+  useTourAction("insert-tx", () => {
+    const cat = categories.find(c => c.aktif && c.nama === "Makan");
+    if (!cat) throw new Error("Kategori Makan belum tersedia di workspace ini.");
+    setTipe("EXPENSE"); setCategoryId(String(cat.category_id));
+    setDetailId(String(cat.details.find(d => d.aktif && d.nama === "Kantin ITS")?.detail_id ?? ""));
+    setAmount("25000"); setTanggal(todayStr); setKeterangan("[Simulasi] Beli kopi Kantin ITS"); setError(null);
+  }, () => submitTourForm("quick-trx-form"));
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!amount || Number(amount) <= 0) {
@@ -91,7 +100,7 @@ export function QuickTransactionDrawer({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/transactions", {
+      const res = await tourFetch("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -116,7 +125,9 @@ export function QuickTransactionDrawer({
           ? "Pengajuan transaksi disimpan dan menunggu persetujuan admin."
           : "Transaksi berhasil dicatat."
       );
+      finishTourAction("insert-tx");
     } catch (err) {
+      finishTourAction("insert-tx", err);
       setError(err instanceof Error ? err.message : "Gagal menyimpan transaksi.");
     } finally {
       setSubmitting(false);

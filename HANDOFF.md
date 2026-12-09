@@ -114,3 +114,26 @@ Semua akun seed memakai sandi **`demo123`** (atau cukup klik accordion **"Masuk 
 | Port `3000` sedang dipakai aplikasi lain | Proses lain memakai port 3000 | Jalankan `npm run dev -- -p 3002` lalu buka `http://localhost:3002`. |
 | Ingin mengulang demo dari data awal yang bersih | Data sudah berubah setelah uji coba | Jalankan `powershell -ExecutionPolicy Bypass -File scripts\reset-demo.ps1` (butuh ~2 detik). |
 | Koneksi ke DBeaver / pgAdmin untuk tunjukkan tabel langsung | Perlu kredensial DB | Host: `localhost`, Port: `5432`, Database: `itsewu_db`, User: `postgres`, Password: `itsewu_dev_password`. |
+
+
+## 6. Demo Interaktif UI + SQL (Pembaruan 9 Desember 2026)
+
+Klik **Simulasi Demo SQL** di layar login, atau **Simulasi** di header aplikasi.
+
+- **Jalankan** menyiapkan layar/form asli; lanjutkan dengan tombol pada form tersebut.
+- **Auto-Play** menjalankan handler form yang sama setelah jeda agar isian terlihat.
+- Urutan: login → workspace personal → saldo → catat Rp25.000 → geser limit Rp50.000 → persetujuan pengajuan organisasi → konfirmasi pelunasan iuran → laporan → uji CHECK nominal.
+- Log SQL berasal dari respons API untuk aksi tersebut, termasuk parameter dan durasi. Trace per-request mendukung Vercel tanpa bergantung pada memori instance lain.
+- Stop/tutup membatalkan aksi otomatis yang belum dikirim. Aksi yang sudah berhasil disimpan tetap berlaku.
+- Data demo memakai database yang dikonfigurasi pada deployment. Tidak ada reset otomatis. Tombol **Reset database** meminta konfirmasi sebelum mengembalikan seed.
+- Persetujuan memerlukan pengajuan PENDING; pelunasan memerlukan peserta BELUM. Simulasi berhenti dengan pesan jika data tersebut sudah habis atau sisa limit kurang.
+- Uji nominal negatif sengaja melewati validasi form melalui konsol SQL. Hanya SQLSTATE `23514` dengan constraint `chk_transactions_amount_pos` dianggap lulus.
+- `ALLOW_SQL_CONSOLE=false` menonaktifkan konsol dan pengiriman trace SQL.
+
+Verifikasi tanpa Docker/database:
+
+```powershell
+node --test tests/sql-tour.test.cjs
+npx tsc --noEmit
+npm run build
+```

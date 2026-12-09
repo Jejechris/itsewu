@@ -1,4 +1,5 @@
 "use client";
+import { tourFetch } from "@/lib/sql-tour";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
@@ -175,7 +176,7 @@ export function ItsewuApp() {
 
   const fetchSqlLogs = useCallback(async () => {
     try {
-      const res = await fetch("/api/sql-logs");
+      const res = await tourFetch("/api/sql-logs");
       if (res.ok) {
         const data = await res.json();
         setSqlLogs(data.logs || []);
@@ -196,7 +197,7 @@ export function ItsewuApp() {
 
   const loadSession = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/session");
+      const res = await tourFetch("/api/auth/session");
       const data = await res.json();
       setUser(data.user ?? null);
       setDemoUsers(data.demoUsers ?? []);
@@ -230,16 +231,21 @@ export function ItsewuApp() {
       if (filters.to) qs.set("to", filters.to);
 
       const [catRes, budRes, trxRes, repRes, memRes, specRes] = await Promise.all([
-        fetch(`/api/categories?workspaceId=${wsId}`),
-        fetch(`/api/budgets?workspaceId=${wsId}`),
-        fetch(`/api/transactions?${qs.toString()}`),
-        fetch(`/api/reports?workspaceId=${wsId}`),
-        fetch(`/api/workspaces/${wsId}/members`),
+        tourFetch(`/api/categories?workspaceId=${wsId}`),
+        tourFetch(`/api/budgets?workspaceId=${wsId}`),
+        tourFetch(`/api/transactions?${qs.toString()}`),
+        tourFetch(`/api/reports?workspaceId=${wsId}`),
+        tourFetch(`/api/workspaces/${wsId}/members`),
         activeWorkspace.tipe === "PERSONAL"
-          ? fetch(`/api/goals?workspaceId=${wsId}`)
-          : fetch(`/api/iuran?workspaceId=${wsId}`),
+          ? tourFetch(`/api/goals?workspaceId=${wsId}`)
+          : tourFetch(`/api/iuran?workspaceId=${wsId}`),
       ]);
 
+      const failedResponse = [catRes, budRes, trxRes, repRes, memRes, specRes].find(res => !res.ok);
+      if (failedResponse) {
+        const error = await failedResponse.json().catch(() => ({}));
+        throw new Error(error.error || `Gagal memuat data (${failedResponse.status}).`);
+      }
       const [catData, budData, trxData, repData, memData, specData] = await Promise.all([
         catRes.json(),
         budRes.json(),
@@ -283,7 +289,7 @@ export function ItsewuApp() {
   }, [user, activeWorkspace, loadWorkspaceData]);
 
   async function handleDemoSwitch(userId: number) {
-    await fetch("/api/auth/session", {
+    await tourFetch("/api/auth/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ demoUserId: userId }),
@@ -296,7 +302,7 @@ export function ItsewuApp() {
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/session", { method: "DELETE" });
+    await tourFetch("/api/auth/session", { method: "DELETE" });
     setUser(null);
     setWorkspaces([]);
     setActiveWsId(null);
@@ -307,7 +313,7 @@ export function ItsewuApp() {
     e.preventDefault();
     setCreatingOrg(true);
     try {
-      const res = await fetch("/api/workspaces", {
+      const res = await tourFetch("/api/workspaces", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -333,7 +339,7 @@ export function ItsewuApp() {
 
   async function handleQuickApprove(id: number, action: "APPROVE" | "REJECT") {
     try {
-      const res = await fetch(`/api/transactions/${id}/status`, {
+      const res = await tourFetch(`/api/transactions/${id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
@@ -360,14 +366,8 @@ export function ItsewuApp() {
     setMobileWsSheetOpen(false);
   }
 
-  async function handleTourLoginDemo() {
-    await fetch("/api/auth/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: "senna@its.ac.id", password: "demo123" }),
-    });
-    await loadSession();
-  }
+  const tourReady = useRef({ workspaceName: activeWorkspace?.nama, tab: activeTab, loading: loadingData, error: loadError });
+  tourReady.current = { workspaceName: activeWorkspace?.nama, tab: activeTab, loading: loadingData, error: loadError };
 
   async function handleTourNavigate(target: {
     workspaceName?: string;
@@ -376,28 +376,37 @@ export function ItsewuApp() {
     if (target.workspaceName) {
       let wsMatch = workspaces.find((w) => w.nama === target.workspaceName);
       if (!wsMatch) {
-        const res = await fetch("/api/auth/session");
+        const res = await tourFetch("/api/auth/session");
         const data = await res.json();
         const freshList: WorkspaceInfo[] = data.workspaces ?? [];
         wsMatch = freshList.find((w) => w.nama === target.workspaceName);
       }
+      if (!wsMatch) throw new Error(`Workspace ${target.workspaceName} tidak ditemukan pada akun ini.`);
       if (wsMatch) {
         setActiveWsId(wsMatch.workspace_id);
         setFilters({ q: "", categoryId: "", tipe: "", status: "", from: "", to: "" });
       }
     }
-    if (target.tab) {
-      setActiveTab(target.tab);
+    if (target.tab) setActiveTab(target.tab);
+    const deadline = Date.now() + 20000;
+    await new Promise(r => setTimeout(r, 300));
+    while (tourReady.current.loading || (target.workspaceName && tourReady.current.workspaceName !== target.workspaceName) || (target.tab && tourReady.current.tab !== target.tab)) {
+      if (Date.now() > deadline) throw new Error("Gagal memuat workspace simulasi.");
+      await new Promise(r => setTimeout(r, 100));
     }
+    if (tourReady.current.error) throw new Error(tourReady.current.error);
+    await new Promise(r => setTimeout(r, 200));
   }
 
   const tourOverlayNode = (
     <SqlTourOverlay
+      key="sql-tour"
       open={tourOpen}
       isAuthenticated={Boolean(user && activeWorkspace)}
       workspaces={workspaces}
       onClose={() => setTourOpen(false)}
-      onLoginDemo={handleTourLoginDemo}
+      onShowLogin={handleLogout}
+      onOpenTransaction={() => { setPrefillTrx(null); setQuickAddOpen(true); }}
       onLogoutToLogin={handleLogout}
       onNavigateUi={handleTourNavigate}
       onDatabaseMutated={async () => {
@@ -423,6 +432,7 @@ export function ItsewuApp() {
     return (
       <MotionConfig reducedMotion="user">
         <AuthGate
+          key="auth"
           demoUsers={demoUsers}
           onAuthenticated={loadSession}
           onOpenSimulation={() => setTourOpen(true)}
@@ -1360,7 +1370,7 @@ export function ItsewuApp() {
           onClose={() => setSqlOpen(false)}
           onRefresh={fetchSqlLogs}
           onClear={async () => {
-            await fetch("/api/sql-logs", { method: "DELETE" });
+            await tourFetch("/api/sql-logs", { method: "DELETE" });
             setSqlLogs([]);
           }}
           onDatabaseMutated={async () => {
@@ -1370,11 +1380,10 @@ export function ItsewuApp() {
           onStartTour={() => setTourOpen(true)}
         />
 
-        {tourOverlayNode}
-
         {/* Floating ToastStack */}
         <ToastStack toast={toast} onDismiss={() => setToast(null)} />
       </div>
+      {tourOverlayNode}
     </MotionConfig>
   );
 }

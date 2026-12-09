@@ -1,8 +1,10 @@
 "use client";
+import { tourFetch } from "@/lib/sql-tour";
 
 import { PiggyBank as PiggyBankIcon, Receipt as ReceiptIcon } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 
+import { useTourAction, finishTourAction, submitTourForm } from "@/lib/sql-tour";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Check, Plus, PiggyBank } from "lucide-react";
@@ -76,6 +78,15 @@ export function GoalsIuranTab({
     namaPeserta: string;
   } | null>(null);
 
+  useTourAction("iuran-lunas", () => {
+    const item = iuran.find(i => i.shares.some(s => s.status === "BELUM"));
+    const share = item?.shares.find(s => s.status === "BELUM" && s.email_peserta === "nadia@its.ac.id")
+      ?? item?.shares.find(s => s.status === "BELUM");
+    if (!item || !share) throw new Error("Semua iuran sudah lunas. Pilih data demo yang belum lunas.");
+    setShareFilters(prev => ({ ...prev, [item.iuran_id]: "ALL" }));
+    setLunasTarget({ iuran: item, userId: share.user_id, namaPeserta: share.nama_peserta });
+  }, () => { if (!submitting) void confirmMarkLunas(); });
+
   const allSelected =
     members.length > 0 && selectedMembers.length === members.length;
 
@@ -91,7 +102,7 @@ export function GoalsIuranTab({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch("/api/goals", {
+      const res = await tourFetch("/api/goals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -125,7 +136,7 @@ export function GoalsIuranTab({
     }
     setSubmitting(true);
     try {
-      const res = await fetch("/api/goals", {
+      const res = await tourFetch("/api/goals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -158,7 +169,7 @@ export function GoalsIuranTab({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch("/api/iuran", {
+      const res = await tourFetch("/api/iuran", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -189,7 +200,7 @@ export function GoalsIuranTab({
     if (!lunasTarget) return;
     setSubmitting(true);
     try {
-      const res = await fetch("/api/iuran", {
+      const res = await tourFetch("/api/iuran", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -205,7 +216,9 @@ export function GoalsIuranTab({
       );
       setLunasTarget(null);
       await onRefresh();
+      finishTourAction("iuran-lunas");
     } catch (err) {
+      finishTourAction("iuran-lunas", err);
       onNotify(err instanceof Error ? err.message : "Gagal melunasi tagihan.", true);
     } finally {
       setSubmitting(false);

@@ -1,5 +1,6 @@
 "use client";
 
+import { tourFetch, useTourAction, finishTourAction, submitTourForm } from "@/lib/sql-tour";
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -41,12 +42,16 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useTourAction("login", () => {
+    setMode("login"); setEmail("senna@its.ac.id"); setPassword("demo123"); setError(null);
+  }, () => submitTourForm("auth-form"));
+
   async function handleQuickSwitch(userId: number) {
     triggerHaptic(10);
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/session", {
+      const res = await tourFetch("/api/auth/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ demoUserId: userId }),
@@ -70,7 +75,7 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
       const endpoint = mode === "login" ? "/api/auth/session" : "/api/auth/register";
       const payload =
         mode === "login" ? { email, password } : { nama, email, password };
-      const res = await fetch(endpoint, {
+      const res = await tourFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -78,7 +83,9 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Autentikasi gagal.");
       await onAuthenticated();
+      finishTourAction("login");
     } catch (e) {
+      finishTourAction("login", e);
       setError(e instanceof Error ? e.message : "Koneksi gagal. Coba lagi.");
     } finally {
       setLoading(false);
@@ -358,7 +365,7 @@ export function AuthGate({ demoUsers, onAuthenticated, onOpenSimulation }: AuthG
               </AnimatePresence>
 
               {/* Auth Form */}
-              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              <form id="auth-form" onSubmit={handleSubmit} className="flex flex-col gap-4">
                 <AnimatePresence initial={false}>
                   {mode === "register" && (
                     <motion.label

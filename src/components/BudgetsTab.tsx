@@ -1,8 +1,10 @@
 "use client";
+import { tourFetch } from "@/lib/sql-tour";
 
 import { PieChart as PieChartIcon } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 
+import { useTourAction, finishTourAction, submitTourForm } from "@/lib/sql-tour";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeftRight, ArrowRight, Pencil, Plus, Trash2, AlertTriangle } from "lucide-react";
@@ -177,7 +179,7 @@ export function BudgetsTab({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch("/api/budgets", {
+      const res = await tourFetch("/api/budgets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -207,7 +209,7 @@ export function BudgetsTab({
     if (!editTarget) return;
     setSubmitting(true);
     try {
-      const res = await fetch("/api/budgets", {
+      const res = await tourFetch("/api/budgets", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -228,11 +230,19 @@ export function BudgetsTab({
     }
   }
 
+  useTourAction("shift-limit", () => {
+    const source = budgets.find(b => b.nama_kategori === "Transportasi" && b.sisa_limit >= 50000);
+    const dest = budgets.find(b => b.nama_kategori === "Hiburan & Nongkrong");
+    if (!source || !dest) throw new Error("Pocket demo tidak tersedia atau sisa Transportasi kurang dari Rp50.000.");
+    setFromBudgetId(String(source.budget_id)); setToBudgetId(String(dest.budget_id));
+    setShiftAmount("50000"); setTransferOpen(true);
+  }, () => submitTourForm("budget-transfer-form"));
+
   async function handleTransferLimit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch("/api/budgets/transfer", {
+      const res = await tourFetch("/api/budgets/transfer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -250,7 +260,9 @@ export function BudgetsTab({
       setToBudgetId("");
       setTransferOpen(false);
       await onRefresh();
+      finishTourAction("shift-limit");
     } catch (err) {
+      finishTourAction("shift-limit", err);
       onNotify(err instanceof Error ? err.message : "Pemindahan limit dibatalkan.", true);
     } finally {
       setSubmitting(false);
@@ -261,7 +273,7 @@ export function BudgetsTab({
     if (!deleteTarget) return;
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/budgets?budgetId=${deleteTarget.budget_id}`, {
+      const res = await tourFetch(`/api/budgets?budgetId=${deleteTarget.budget_id}`, {
         method: "DELETE",
       });
       const data = await res.json();

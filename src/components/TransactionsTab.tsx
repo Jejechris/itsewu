@@ -1,4 +1,7 @@
 "use client";
+import { tourFetch } from "@/lib/sql-tour";
+import { useTourAction, finishTourAction, submitTourForm } from "@/lib/sql-tour";
+
 
 import { SearchX } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
@@ -99,6 +102,16 @@ export function TransactionsTab({
   } | null>(null);
   const [processing, setProcessing] = useState(false);
 
+  useTourAction("org-approval", () => {
+    const tx = transactions.find(t => t.status === "PENDING");
+    if (!tx) throw new Error("Tidak ada pengajuan PENDING. Buat pengajuan anggota dahulu.");
+    setSelectedTrx(tx);
+    setDesktopInspectedId(tx.transaction_id);
+  }, () => {
+    if (!selectedTrx) throw new Error("Pilih transaksi yang menunggu persetujuan.");
+    if (!processing) void executeStatusAction(selectedTrx.transaction_id, "APPROVE");
+  });
+
   const thisMonth = getMonthRange(0);
   const lastMonth = getMonthRange(-1);
 
@@ -119,7 +132,7 @@ export function TransactionsTab({
   async function executeStatusAction(id: number, action: "APPROVE" | "REJECT" | "VOID") {
     setProcessing(true);
     try {
-      const res = await fetch(`/api/transactions/${id}/status`, {
+      const res = await tourFetch(`/api/transactions/${id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
@@ -130,7 +143,9 @@ export function TransactionsTab({
       setConfirmAction(null);
       setSelectedTrx(null);
       await onRefresh();
+      finishTourAction("org-approval");
     } catch (err) {
+      finishTourAction("org-approval", err);
       onNotify(err instanceof Error ? err.message : "Gagal mengubah status.", true);
     } finally {
       setProcessing(false);
@@ -748,7 +763,7 @@ export function TransactionsTab({
                   </dl>
 
                   {workspace.role === "ADMIN" && inspectedTrx.status === "PENDING" && (
-                    <div className="flex gap-2">
+                    <div data-tour-approval className="flex gap-2">
                       <button
                         type="button"
                         disabled={processing}
