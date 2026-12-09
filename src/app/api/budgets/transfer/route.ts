@@ -40,10 +40,11 @@ export async function POST(req: NextRequest) {
       const srcRes = await tx.query<{
         budget_id: number;
         nama_kategori: string;
+        perilaku: "PENGELUARAN" | "SIMPANAN";
         limit_amount: number;
         realisasi: number;
       }>(
-        `SELECT budget_id::int, nama_kategori, limit_amount::float8, realisasi::float8
+        `SELECT budget_id::int, nama_kategori, perilaku, limit_amount::float8, realisasi::float8
          FROM v_status_budget
          WHERE budget_id = $1 AND workspace_id = $2`,
         [fromBudgetId, workspaceId],
@@ -65,6 +66,11 @@ export async function POST(req: NextRequest) {
       }
 
       const src = srcRes.rows[0];
+      if (src.perilaku === "SIMPANAN") {
+        throw new Error(
+          `Pocket "${src.nama_kategori}" bertipe Target Simpanan (bukan limit belanja) sehingga tidak bisa dikurangi lewat Geser Limit.`
+        );
+      }
       if (src.limit_amount - amount < src.realisasi) {
         throw new Error(
           `Limit pocket "${src.nama_kategori}" setelah dikurangi tidak boleh lebih kecil dari realisasi yang sudah terpakai (Rp${Math.round(src.realisasi).toLocaleString("id-ID")}).`

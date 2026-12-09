@@ -248,10 +248,12 @@ body {
   animation: shimmer-slide 1.4s ease-in-out infinite;
 }
 
-/* Visible keyboard focus everywhere */
-:where(button, a, input, select, textarea, [role="button"]):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+/* Visible keyboard focus everywhere (layered so Tailwind focus:outline-none utilities work) */
+@layer base {
+  :where(button, a, input, select, textarea, [role="button"]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 /* Extend touch target to 44px & safe-area helpers (layered so Tailwind utilities always win) */

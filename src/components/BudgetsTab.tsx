@@ -103,11 +103,69 @@ export function BudgetsTab({
     });
   })();
 
+  const availableSources = [...budgets]
+    .filter((b) => b.perilaku === "PENGELUARAN" && b.sisa_limit > 0)
+    .sort((a, b) => b.sisa_limit - a.sisa_limit);
   const srcBudget = budgets.find((b) => String(b.budget_id) === fromBudgetId);
   const dstBudget = budgets.find((b) => String(b.budget_id) === toBudgetId);
+  const maxTransferable =
+    srcBudget && srcBudget.perilaku === "PENGELUARAN"
+      ? Math.max(0, Math.floor(srcBudget.sisa_limit))
+      : 0;
   const shiftNum = Number(shiftAmount || 0);
-  const shiftExceedsAvailable =
-    Boolean(srcBudget && shiftNum > 0 && srcBudget.limit_amount - shiftNum < srcBudget.realisasi);
+  const shiftExceedsAvailable = Boolean(
+    srcBudget && shiftNum > 0 && srcBudget.limit_amount - shiftNum < srcBudget.realisasi
+  );
+
+  function formatSourceBudgetOption(b: BudgetStatusItem): string {
+    if (b.perilaku === "SIMPANAN") {
+      return b.sisa_limit <= 0
+        ? `${b.nama_kategori} (Target Simpanan · Surplus +${formatRupiah(Math.abs(b.sisa_limit))})`
+        : `${b.nama_kategori} (Target Simpanan · Kurang ${formatRupiah(b.sisa_limit)})`;
+    }
+    return b.sisa_limit > 0
+      ? `${b.nama_kategori} (Sisa ${formatRupiah(b.sisa_limit)})`
+      : `${b.nama_kategori} (Sisa habis · ${formatRupiah(b.sisa_limit)})`;
+  }
+
+  function formatDestBudgetOption(b: BudgetStatusItem): string {
+    if (b.perilaku === "SIMPANAN") {
+      return `${b.nama_kategori} (Target ${formatRupiah(b.limit_amount)})`;
+    }
+    return `${b.nama_kategori} (Limit ${formatRupiah(b.limit_amount)}${
+      b.sisa_limit < 0 ? " · Over" : ""
+    })`;
+  }
+
+  function pickDefaultDestination(sourceId: string): string {
+    const overTarget = budgets.find(
+      (b) => String(b.budget_id) !== sourceId && b.sisa_limit < 0
+    );
+    if (overTarget) return String(overTarget.budget_id);
+    const other = budgets.find((b) => String(b.budget_id) !== sourceId);
+    return other ? String(other.budget_id) : "";
+  }
+
+  function handleFromBudgetChange(nextFromId: string) {
+    setFromBudgetId(nextFromId);
+    if (!toBudgetId || toBudgetId === nextFromId) {
+      setToBudgetId(pickDefaultDestination(nextFromId));
+    }
+  }
+
+  function openTransferSheet() {
+    if (!fromBudgetId || !availableSources.some((b) => String(b.budget_id) === fromBudgetId)) {
+      const bestSrc = availableSources[0];
+      if (bestSrc) {
+        const srcId = String(bestSrc.budget_id);
+        setFromBudgetId(srcId);
+        setToBudgetId(pickDefaultDestination(srcId));
+      }
+    } else if (!toBudgetId || toBudgetId === fromBudgetId) {
+      setToBudgetId(pickDefaultDestination(fromBudgetId));
+    }
+    setTransferOpen(true);
+  }
 
   function openEditSheet(b: BudgetStatusItem) {
     setEditTarget(b);
@@ -263,7 +321,7 @@ export function BudgetsTab({
               {workspace.tipe === "PERSONAL" && budgets.length >= 2 && (
                 <button
                   type="button"
-                  onClick={() => setTransferOpen(true)}
+                  onClick={openTransferSheet}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--ink-primary)] transition cursor-pointer"
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -541,6 +599,11 @@ export function BudgetsTab({
             </div>
 
             <form onSubmit={handleTransferLimit} className="space-y-3">
+              {availableSources.length === 0 && (
+                <div className="p-3 rounded-xl bg-[var(--status-warning-bg)] border border-[var(--status-warning-border)] text-[var(--status-warning)] text-xs">
+                  Semua pocket saat ini sudah habis/melebihi batas. Naikkan batas salah satu pocket lewat tombol Edit sebelum menggeser limit.
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-[var(--ink-primary)] mb-1">
                   Dari pocket
@@ -548,15 +611,18 @@ export function BudgetsTab({
                 <select
                   required
                   value={fromBudgetId}
-                  onChange={(e) => setFromBudgetId(e.target.value)}
+                  onChange={(e) => handleFromBudgetChange(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm text-[var(--ink-primary)] border border-[var(--border-default)]"
                 >
-                  <option value="">Pilih pocket asal</option>
-                  {budgets.map((b) => (
-                    <option key={b.budget_id} value={b.budget_id}>
-                      {b.nama_kategori} (Sisa {formatRupiah(b.sisa_limit)})
-                    </option>
-                  ))}
+                  <option value="">Pilih pocket yang masih punya sisa</option>
+                  {budgets.map((b) => {
+                    const canTransfer = b.perilaku === "PENGELUARAN" && b.sisa_limit > 0;
+                    return (
+                      <option key={b.budget_id} value={b.budget_id} disabled={!canTransfer}>
+                        {formatSourceBudgetOption(b)}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -575,7 +641,7 @@ export function BudgetsTab({
                     .filter((b) => String(b.budget_id) !== fromBudgetId)
                     .map((b) => (
                       <option key={b.budget_id} value={b.budget_id}>
-                        {b.nama_kategori} (Limit {formatRupiah(b.limit_amount)})
+                        {formatDestBudgetOption(b)}
                       </option>
                     ))}
                 </select>
@@ -589,13 +655,43 @@ export function BudgetsTab({
                   required
                   value={shiftAmount}
                   onChange={setShiftAmount}
-                  placeholder="100.000"
+                  placeholder="50.000"
                 />
+                {srcBudget && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <span>Maksimal: {formatRupiah(maxTransferable)}</span>
+                    {maxTransferable > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        {maxTransferable >= 50000 && (
+                          <button
+                            type="button"
+                            onClick={() => setShiftAmount("50000")}
+                            className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] font-medium cursor-pointer"
+                          >
+                            Rp 50rb
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShiftAmount(String(maxTransferable))}
+                          className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] font-medium cursor-pointer"
+                        >
+                          Pakai maks
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {shiftExceedsAvailable && srcBudget && (
+              {srcBudget && maxTransferable <= 0 && (
                 <p className="text-xs text-[var(--status-danger)]">
-                  Melebihi sisa limit {srcBudget.nama_kategori}.
+                  Pocket {srcBudget.nama_kategori} tidak punya sisa limit tersisa. Pilih pocket lain dengan sisa positif.
+                </p>
+              )}
+              {shiftExceedsAvailable && srcBudget && maxTransferable > 0 && (
+                <p className="text-xs text-[var(--status-danger)]">
+                  Melebihi sisa limit {srcBudget.nama_kategori} (maks {formatRupiah(maxTransferable)}).
                 </p>
               )}
 
@@ -801,6 +897,11 @@ export function BudgetsTab({
         }
       >
         <form id="budget-transfer-form" onSubmit={handleTransferLimit} className="space-y-4">
+          {availableSources.length === 0 && (
+            <div className="p-3 rounded-xl bg-[var(--status-warning-bg)] border border-[var(--status-warning-border)] text-[var(--status-warning)] text-xs">
+              Semua pocket saat ini sudah habis/melebihi batas realisasi. Naikkan batas salah satu pocket lewat tombol Edit sebelum memindahkan limit.
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1.5">
               Pocket asal (limit dikurangi)
@@ -808,15 +909,18 @@ export function BudgetsTab({
             <select
               required
               value={fromBudgetId}
-              onChange={(e) => setFromBudgetId(e.target.value)}
+              onChange={(e) => handleFromBudgetChange(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm"
             >
-              <option value="">Pilih pocket asal</option>
-              {budgets.map((b) => (
-                <option key={b.budget_id} value={b.budget_id}>
-                  {b.nama_kategori} (Sisa {formatRupiah(b.sisa_limit)})
-                </option>
-              ))}
+              <option value="">Pilih pocket yang masih punya sisa</option>
+              {budgets.map((b) => {
+                const canTransfer = b.perilaku === "PENGELUARAN" && b.sisa_limit > 0;
+                return (
+                  <option key={b.budget_id} value={b.budget_id} disabled={!canTransfer}>
+                    {formatSourceBudgetOption(b)}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -835,7 +939,7 @@ export function BudgetsTab({
                 .filter((b) => String(b.budget_id) !== fromBudgetId)
                 .map((b) => (
                   <option key={b.budget_id} value={b.budget_id}>
-                    {b.nama_kategori} (Limit {formatRupiah(b.limit_amount)})
+                    {formatDestBudgetOption(b)}
                   </option>
                 ))}
             </select>
@@ -852,6 +956,33 @@ export function BudgetsTab({
               onChange={setShiftAmount}
               placeholder="50.000"
             />
+            {srcBudget && (
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)] tabular-nums">
+                <span>
+                  Maksimal bisa dipindahkan: <strong className="text-[var(--ink-primary)]">{formatRupiah(maxTransferable)}</strong>
+                </span>
+                {maxTransferable > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    {maxTransferable >= 50000 && (
+                      <button
+                        type="button"
+                        onClick={() => setShiftAmount("50000")}
+                        className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)] font-medium cursor-pointer"
+                      >
+                        Rp 50rb
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShiftAmount(String(maxTransferable))}
+                      className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] font-medium cursor-pointer"
+                    >
+                      Pakai maks
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Live Preview Box */}

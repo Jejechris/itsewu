@@ -67,7 +67,7 @@ export function CurrencyInput({
           const nextDigits = e.target.value.replace(/\D/g, "");
           onChange(nextDigits);
         }}
-        className={`w-full min-w-0 bg-transparent text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] tabular-nums focus:outline-none ${sizeStyles.input}`}
+        className={`w-full min-w-0 bg-transparent text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] tabular-nums outline-none focus:outline-none focus-visible:outline-none ${sizeStyles.input}`}
       />
     </div>
   );
