@@ -495,7 +495,7 @@ test('new-user tutorial visits core menus and can be completed or skipped', () =
   assert.equal(visited.join(','), 'overview,transactions,budgets,special,master,reports');
 });
 
-test('autoplay builds the complete core flow from an empty database and restores seeds at the end', async () => {
+test('autoplay starts registration at step one without clearing existing data and restores seeds at the end', async () => {
   const harness = hookHarness();
   const target = new EventTarget(); target.confirm = () => true; target.innerWidth = 1200;
   const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
@@ -561,24 +561,25 @@ test('autoplay builds the complete core flow from an empty database and restores
   assert.equal(actions.filter(a => a === 'confirm-workspace').length, 2);
   assert.equal(actions.includes('org-approval'), true);
   assert.equal(actions.includes('iuran-lunas'), true);
-  assert.equal(dataActions.join(','), 'clear,load');
+  assert.equal(dataActions.join(','), 'load');
   tree = harness.render(Component, props);
   assert.match(label(tree), /Demo selesai. Seed berhasil dimuat kembali/);
   assert.match(label(tree), /Langkah 1\/29/);
 });
 
-test('closing during autoplay preflight prevents hidden execution and does not lock autoplay after reopening', async () => {
+test('closing during step-one preparation prevents hidden registration and allows autoplay after reopening', async () => {
   const harness = hookHarness();
-  const target = new EventTarget(); target.innerWidth = 1200; target.confirm = () => true;
+  const target = new EventTarget(); target.innerWidth = 1200;
   const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
-  let release, delay = true, actions = 0;
-  const fetch = async () => { if (delay) await new Promise(r => { release = r; }); return Response.json({ empty: true }); };
+  let release, delay = true, actions = 0, dataRequests = 0;
   const Component = load('src/components/SqlTourOverlay.tsx', {
     react: harness.react, '@/lib/simulation-state': state, '@/lib/demo-flow': load('src/lib/demo-flow.ts'),
-    '@/lib/sql-tour': { beginTourTrace() {}, endTourTrace: () => [], runTourAction: async () => { actions++; throw new Error('test stop'); } },
-    './SqlResultView': { SqlResultView: 'result-view' }, fetch, __globals: { window: target, Event },
+    '@/lib/sql-tour': { beginTourTrace() {}, endTourTrace: () => [], runTourAction: async name => { assert.equal(name, 'register'); actions++; throw new Error('test stop'); } },
+    './SqlResultView': { SqlResultView: 'result-view' },
+    fetch: async () => { dataRequests++; throw new Error('Autoplay must not call data management before registration'); },
+    __globals: { window: target, Event },
   }).SqlTourOverlay;
-  const props = { open: true, onShowLogin: async () => {}, onDemoReset: async () => {}, onClose() {} };
+  const props = { open: true, onShowLogin: async () => { if (delay) await new Promise(r => { release = r; }); }, onDemoReset: async () => {}, onClose() {} };
   let tree = harness.render(Component, props);
   nodes(tree).find(n => n.type === 'button' && label(n).includes('Auto-Play')).props.onClick();
   harness.render(Component, { ...props, open: false });
@@ -590,4 +591,5 @@ test('closing during autoplay preflight prevents hidden execution and does not l
   nodes(tree).find(n => n.type === 'button' && label(n).includes('Auto-Play')).props.onClick();
   for (let i = 0; i < 10 && !actions; i++) await new Promise(setImmediate);
   assert.equal(actions, 1);
+  assert.equal(dataRequests, 0);
 });

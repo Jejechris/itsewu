@@ -78,7 +78,6 @@ export function SqlTourOverlay({
   const resetLock = useRef(false);
   const completedSteps = useRef(new Set<string>());
   const autoLock = useRef(false);
-  const cancelSequence = useRef(0);
   const live = useRef({ onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated });
   live.current = { onShowLogin, onNavigateUi, onOpenTransaction, onDatabaseMutated };
   const [logs, setLogs] = useState<Record<string, TourLog[]>>({});
@@ -94,7 +93,7 @@ export function SqlTourOverlay({
 
   useEffect(() => {
     if (!open) {
-      ++cancelSequence.current; autoLock.current = false;
+      autoLock.current = false;
       epoch.current.invalidate();
       abortRef.current = true;
       controllerRef.current?.abort();
@@ -136,11 +135,7 @@ export function SqlTourOverlay({
         endTourTrace();
         return await manageData("load", false, true);
       }
-      if (index === 0) {
-        const status = await (await fetch("/api/demo-data", { cache: "no-store" })).json();
-        if (!status.empty) throw new Error("Klik Kosongkan data terlebih dahulu agar demo dimulai dari nol.");
-        markRestore(true);
-      }
+      if (index === 0) markRestore(true);
       if (targetStep.authScreen) {
         await live.current.onShowLogin();
       } else if (targetStep.workspaceName) {
@@ -189,25 +184,12 @@ export function SqlTourOverlay({
 
   async function handleAutoPlay() {
     if (autoPlaying || running) {
-      ++cancelSequence.current; epoch.current.invalidate();
+      epoch.current.invalidate();
       autoLock.current = false; abortRef.current = true; controllerRef.current?.abort(); endTourTrace();
       busyRef.current = false; setRunning(false); setWaiting(false); setAutoPlaying(false); return;
     }
     if (autoLock.current || resetLock.current) return;
     autoLock.current = true;
-    const launchGeneration = epoch.current.current();
-    const launchSequence = cancelSequence.current;
-    const preflight = new AbortController(); controllerRef.current = preflight;
-    if (stepIdx === 0) {
-      try {
-        const response = await fetch("/api/demo-data", { cache: "no-store", signal: preflight.signal });
-        const status = await response.json();
-        if (preflight.signal.aborted || !epoch.current.isCurrent(launchGeneration)) { autoLock.current = false; return; }
-        if (!response.ok) throw new Error(status.error || "Gagal memeriksa database.");
-        if (!status.empty && !(await manageData("clear"))) { autoLock.current = false; return; }
-      } catch (error) { autoLock.current = false; setNotice(error instanceof Error ? error.message : "Database belum siap."); return; }
-    }
-    if (launchSequence !== cancelSequence.current) { autoLock.current = false; return; }
     const generation = epoch.current.current();
     autoLock.current = true;
     abortRef.current = false; setAutoPlaying(true);
@@ -306,7 +288,7 @@ export function SqlTourOverlay({
       {!minimized ? (
         <div className="p-3.5 space-y-3 max-h-[55dvh] sm:max-h-[65dvh] overflow-y-auto">
           <p className="text-[11px] text-[var(--ink-muted)]">
-            Dari database kosong → daftar → workspace → alur inti. Autoplay memulihkan seed di akhir. Aksi memakai database aktif.
+            Daftar → workspace baru → alur inti. Kosongkan data adalah aksi terpisah. Autoplay memulihkan seed di akhir. Aksi memakai database aktif.
           </p>
           {needsRestore && <p role="status" className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-[11px] text-[var(--accent)]">Demo sedang memakai data baru. Jika berhenti sebelum selesai, klik <strong>Muat seed</strong> untuk memulihkan data contoh.</p>}
           {/* Step Dots */}

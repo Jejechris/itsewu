@@ -10,7 +10,7 @@ export interface DemoStep {
   expectError?: boolean; sql?: string;
 }
 export const DEMO_STEPS: DemoStep[] = [
-  { id: "register-owner", title: "Daftar akun siswa", explanation: "Mulai tanpa akun dan data. Isi form Daftar; hanya akun yang dibuat, belum ada workspace.", action: "register", payload: DEMO_OWNER, authScreen: true },
+  { id: "register-owner", title: "Daftar akun siswa", explanation: "Daftarkan akun siswa baru. Isi form Daftar; hanya akun yang dibuat, belum ada workspace. Tidak perlu mengosongkan database untuk memulai.", action: "register", payload: DEMO_OWNER, authScreen: true },
   { id: "choose-owner", title: "Pilih workspace pribadi", explanation: "Pilih tujuan Pribadi / siswa pada onboarding asli.", action: "choose-workspace", payload: { kind: "PERSONAL" } },
   { id: "configure-owner", title: "Siapkan workspace siswa", explanation: "Atur nama dan kategori awal. Tidak ada saldo atau transaksi buatan.", action: "configure-workspace", payload: { workspaceName: PERSONAL_DEMO } },
   { id: "confirm-owner", title: "Konfirmasi workspace", explanation: "Tinjau pilihan lalu buat workspace, keanggotaan admin, kategori, dan rincian secara atomik.", action: "confirm-workspace" },
