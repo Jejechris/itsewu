@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 
 export interface SqlLogEntry {
@@ -220,7 +222,10 @@ function normalizeQueryResult(res: QueryResult): ConsoleStatementResult {
   };
 }
 
-export async function executeConsoleSql(sql: string): Promise<ConsoleSqlResponse> {
+export async function executeConsoleSql(
+  sql: string,
+  logLabel = "[CONSOLE] Simulasi SQL"
+): Promise<ConsoleSqlResponse> {
   const trimmed = sql.trim();
   const client: PoolClient = await pool.connect();
   const start = performance.now();
@@ -248,7 +253,7 @@ export async function executeConsoleSql(sql: string): Promise<ConsoleSqlResponse
       ) && !/\bROLLBACK\b/i.test(trimmed);
 
     pushLog({
-      label: "[CONSOLE] Simulasi SQL",
+      label: logLabel,
       sql: cleanSql(trimmed),
       params: [],
       durationMs,
@@ -263,7 +268,7 @@ export async function executeConsoleSql(sql: string): Promise<ConsoleSqlResponse
     const message = err instanceof Error ? err.message : String(err);
 
     pushLog({
-      label: "[CONSOLE] Simulasi SQL",
+      label: logLabel,
       sql: cleanSql(trimmed),
       params: [],
       durationMs,
@@ -272,6 +277,45 @@ export async function executeConsoleSql(sql: string): Promise<ConsoleSqlResponse
       error: message,
     });
 
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function resetDemoDatabase(): Promise<{ durationMs: number }> {
+  const start = performance.now();
+  const client: PoolClient = await pool.connect();
+  const files = ["01_ddl.sql", "02_seed.sql", "03_views.sql"];
+
+  try {
+    for (const file of files) {
+      const fullPath = path.join(process.cwd(), "sql", file);
+      const sqlText = fs.readFileSync(fullPath, "utf8");
+      await client.query(sqlText);
+    }
+    const durationMs = Math.round((performance.now() - start) * 10) / 10;
+    pushLog({
+      label: "[RESET] Reset Data Demo",
+      sql: "-- Menjalankan ulang 01_ddl.sql -> 02_seed.sql -> 03_views.sql",
+      params: [],
+      durationMs,
+      rowCount: null,
+      status: "OK",
+    });
+    return { durationMs };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    const durationMs = Math.round((performance.now() - start) * 10) / 10;
+    pushLog({
+      label: "[RESET] Reset Data Demo",
+      sql: "-- Gagal reset data demo",
+      params: [],
+      durationMs,
+      rowCount: null,
+      status: "ERROR",
+      error: err instanceof Error ? err.message : String(err),
+    });
     throw err;
   } finally {
     client.release();

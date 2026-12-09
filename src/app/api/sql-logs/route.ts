@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clearSqlLogs, executeConsoleSql, getSqlLogs } from "@/lib/db";
+import {
+  clearSqlLogs,
+  executeConsoleSql,
+  getSqlLogs,
+  resetDemoDatabase,
+} from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { formatPgError } from "@/lib/pg-error";
 
@@ -21,7 +26,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = (await req.json()) as { sql?: unknown };
+    const body = (await req.json()) as {
+      action?: unknown;
+      sql?: unknown;
+      label?: unknown;
+    };
+
+    if (body.action === "reset-demo") {
+      const resetRes = await resetDemoDatabase();
+      return NextResponse.json({ ok: true, mutated: true, ...resetRes });
+    }
+
     const sql = typeof body.sql === "string" ? body.sql.trim() : "";
     if (!sql) {
       return NextResponse.json(
@@ -30,7 +45,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await executeConsoleSql(sql);
+    const label =
+      typeof body.label === "string" && body.label.trim()
+        ? body.label.trim().slice(0, 80)
+        : "[CONSOLE] Simulasi SQL";
+
+    const result = await executeConsoleSql(sql, label);
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     const formatted = formatPgError(err);
