@@ -70,9 +70,10 @@ export interface WorkspaceMembership {
 
 export async function getWorkspaceMembership(
   workspaceId: number,
-  userId: number
+  userId: number,
+  query: typeof dbQuery = dbQuery
 ): Promise<WorkspaceMembership | null> {
-  const res = await dbQuery<WorkspaceMembership>(
+  const res = await query<WorkspaceMembership>(
     `SELECT w.workspace_id::int, w.nama, w.tipe, w.mode_anggota, w.iuran_aktif, wm.role
      FROM workspaces w
      JOIN workspace_members wm ON wm.workspace_id = w.workspace_id

@@ -1,6 +1,6 @@
 "use client";
 
-import { DEMO_STEPS, type DemoStep } from "@/lib/demo-flow";
+import { createDemoSteps, summarizeTourSql, type DemoStep } from "@/lib/demo-flow";
 import { SIMULATION_RESET_EVENT, createSimulationEpoch } from "@/lib/simulation-state";
 import { runTourAction, beginTourTrace, endTourTrace, tourFetch, type TourLog } from "@/lib/sql-tour";
 import { useEffect, useRef, useState } from "react";
@@ -46,7 +46,7 @@ interface SqlTourOverlayProps {
 }
 
 type TourStepDef = DemoStep & { stepNumber: number; phase: string; uiActionLabel: string; sql: string };
-const TOUR_STEPS: TourStepDef[] = DEMO_STEPS.map((step, index) => ({
+const makeTour = (): TourStepDef[] => createDemoSteps().map((step, index) => ({
   ...step, stepNumber: index + 1, phase: step.authScreen ? "Akun" : step.workspaceName?.includes("Panitia") ? "Organisasi" : "Dari Nol",
   uiActionLabel: step.action ? "Form aplikasi asli" : "Lihat hasil di aplikasi", sql: step.sql || "",
 }));
@@ -63,6 +63,7 @@ export function SqlTourOverlay({
   onNavigateUi,
   onDatabaseMutated,
 }: SqlTourOverlayProps) {
+  const [TOUR_STEPS, setTourSteps] = useState(makeTour);
   const [stepIdx, setStepIdx] = useState(0);
   const [minimized, setMinimized] = useState(false);
   const [showSql, setShowSql] = useState(true);
@@ -105,7 +106,7 @@ export function SqlTourOverlay({
     const clear = () => {
       epoch.current.invalidate(); abortRef.current = true; controllerRef.current?.abort();
       endTourTrace(); busyRef.current = false;
-      completedSteps.current.clear(); autoLock.current = false;
+      setTourSteps(makeTour()); completedSteps.current.clear(); autoLock.current = false;
       setStepIdx(0); setResults({}); setLogs({}); setWaiting(false); setRunning(false);
       setAutoPlaying(false); setMinimized(false); setShowSql(true); setNotice(null);
     };
@@ -117,6 +118,9 @@ export function SqlTourOverlay({
 
   const step = TOUR_STEPS[stepIdx] ?? TOUR_STEPS[0];
   const currentRes = results[step.id];
+  const trace = logs[step.id] ?? [];
+  const summary = summarizeTourSql(step, trace);
+  const formOnly = step.action === "choose-workspace" || step.action === "configure-workspace";
   const passedCount = TOUR_STEPS.filter(s => passed(s, results[s.id])).length;
 
   async function runStepAt(index: number, automatic = false): Promise<boolean> {
@@ -128,7 +132,8 @@ export function SqlTourOverlay({
     busyRef.current = true;
     const controller = new AbortController();
     controllerRef.current = controller;
-    setStepIdx(index); setRunning(true); setNotice(null);
+    setStepIdx(index); setRunning(true);
+    setNotice(targetStep.authScreen ? "Menyiapkan halaman akun…" : "Memuat data langkah ini…");
     beginTourTrace();
     try {
       if (targetStep.action === "restore-seed") {
@@ -147,7 +152,7 @@ export function SqlTourOverlay({
         if (targetStep.action === "insert-tx") live.current.onOpenTransaction();
         setWaiting(true);
         if (window.innerWidth < 640) setMinimized(true);
-        setNotice(automatic ? "Perhatikan form asli. Aksi dilanjutkan otomatis setelah jeda." : "Gunakan tombol pada form aplikasi. Panel menunggu hasil aksi kamu.");
+        setNotice(automatic ? "Form diisi otomatis. Menunggu hasil dari server…" : "Gunakan tombol pada form aplikasi. Panel menunggu hasil aksi kamu.");
         await runTourAction(targetStep.action, automatic, controller.signal, targetStep.payload);
       } else if (targetStep.expectError) {
         const response = await tourFetch("/api/sql-logs", {
@@ -164,9 +169,9 @@ export function SqlTourOverlay({
       }
       if (!epoch.current.isCurrent(generation)) return false;
       if (controller.signal.aborted) throw new Error("Simulasi dihentikan.");
-      if (!targetStep.expectError) setResults(prev => ({ ...prev, [targetStep.id]: { ok: true, mutated: interactive && targetStep.id !== "login" } }));
+      if (!targetStep.expectError) setResults(prev => ({ ...prev, [targetStep.id]: { ok: true, mutated: interactive && targetStep.action !== "login" } }));
       completedSteps.current.add(targetStep.id);
-      setNotice("Langkah selesai. SQL aktual dan perubahan UI dapat diperiksa sebelum lanjut.");
+      setNotice(null);
       return true;
     } catch (error) {
       if (!epoch.current.isCurrent(generation)) return false;
@@ -189,7 +194,6 @@ export function SqlTourOverlay({
       busyRef.current = false; setRunning(false); setWaiting(false); setAutoPlaying(false); return;
     }
     if (autoLock.current || resetLock.current) return;
-    autoLock.current = true;
     const generation = epoch.current.current();
     autoLock.current = true;
     abortRef.current = false; setAutoPlaying(true);
@@ -349,23 +353,31 @@ export function SqlTourOverlay({
             >
               <span className="inline-flex items-center gap-1.5 font-semibold">
                 <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                SQL aktual dari aksi UI
+                Ringkasan SQL
               </span>
               <span>{showSql ? "Sembunyikan" : "Tampilkan"}</span>
             </button>
             {showSql && (
-              <pre className="px-3 pb-2.5 pt-1 font-mono text-[10.5px] text-[var(--ink-primary)] whitespace-pre-wrap break-all leading-relaxed max-h-36 overflow-auto border-t border-[var(--border-subtle)]">
-                {logs[step.id]?.length ? logs[step.id].map(log =>
-                  `-- ${log.label} · ${log.status} · ${log.durationMs} ms\n${log.sql}\n-- Parameter: ${JSON.stringify(log.params)}${log.error ? `\n-- ${log.error}` : ""}`
-                ).join("\n\n") : (step.sql || "Jalankan langkah ini untuk melihat query SQL aktual dari request aplikasi.")}
-              </pre>
+              <div key={step.id} className="px-3 pb-2.5 pt-1 text-xs text-[var(--ink-primary)] space-y-1.5 border-t border-[var(--border-subtle)]">
+                {formOnly ? <p>Pilihan masih di form. Data baru disimpan saat konfirmasi.</p>
+                  : summary.length ? summary.map(line => <p key={line} className="font-mono text-[11px]">{line}</p>)
+                  : <p>{running ? "Menunggu hasil…" : currentRes ? "Tidak ada ringkasan kueri." : "Jalankan langkah ini untuk melihat SQL."}</p>}
+                {trace.length > 0 && <details>
+                  <summary className="text-[11px] text-[var(--accent)] cursor-pointer">Log lengkap ({trace.length} kueri)</summary>
+                  <pre className="mt-2 font-mono text-[10.5px] whitespace-pre-wrap break-all leading-relaxed max-h-36 overflow-auto">
+                    {trace.map(log => `-- ${log.label} · ${log.status} · ${log.durationMs} ms\n${log.sql}\n-- Parameter: ${JSON.stringify(log.params)}${log.error ? `\n-- ${log.error}` : ""}`).join("\n\n")}
+                  </pre>
+                </details>}
+              </div>
             )}
           </div>
 
           {/* Live Execution Result */}
-          {currentRes && (
-            <SqlResultView result={currentRes} expectError={Boolean(step.expectError && passed(step, currentRes))} compact />
-          )}
+          {currentRes && !currentRes.ok && (passed(step, currentRes) ? (
+            <p className="text-xs text-[var(--status-positive)]">Uji berhasil. CHECK menolak nominal negatif sehingga saldo tetap sama.</p>
+          ) : (
+            <SqlResultView result={currentRes} compact />
+          ))}
 
           {notice && (
             <div role="status" aria-live="polite" className="p-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] font-medium">
@@ -429,7 +441,7 @@ export function SqlTourOverlay({
                 ) : (
                   <Play className="w-3.5 h-3.5" />
                 )}
-                {waiting ? "Menunggu form" : "Jalankan"}
+                {running && autoPlaying ? "Memproses…" : waiting ? "Menunggu form" : "Jalankan"}
               </button>
 
               <button
@@ -459,16 +471,17 @@ export function SqlTourOverlay({
         </div>
       ) : (
         <div className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+          {running && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
           <span className="truncate font-medium text-[var(--ink-primary)]">
             {step.stepNumber}. {step.title}
           </span>
           <button
             type="button"
-            disabled={autoPlaying || running || resetting}
-            onClick={() => void runStepAt(stepIdx)}
+            disabled={resetting}
+            onClick={() => void (autoPlaying || running ? handleAutoPlay() : runStepAt(stepIdx))}
             className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
           >
-            {running ? "..." : "Run"}
+            {autoPlaying || running ? "Stop" : "Jalankan"}
           </button>
         </div>
       )}

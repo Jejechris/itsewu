@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
           if (gRes.rowCount === 0) throw new Error("Goal tidak ditemukan.");
           const goal = gRes.rows[0];
 
-          const membership = await getWorkspaceMembership(goal.workspace_id, user.user_id);
+          const membership = await getWorkspaceMembership(goal.workspace_id, user.user_id, tx.query);
           if (!membership || membership.role !== "ADMIN" || membership.tipe !== "PERSONAL") {
             throw new Error("Hanya pemilik workspace PERSONAL yang dapat menyetor ke goal.");
           }

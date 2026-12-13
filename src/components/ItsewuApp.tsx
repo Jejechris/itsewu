@@ -100,6 +100,8 @@ export function ItsewuApp() {
   const [privacyMode, setPrivacyMode] = useState(false);
   const [sqlOpen, setSqlOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const tourOpenRef = useRef(tourOpen);
+  tourOpenRef.current = tourOpen;
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -222,7 +224,7 @@ export function ItsewuApp() {
       });
     } finally {
       if (version === sessionVersion.current) setBooting(false);
-      await fetchSqlLogs();
+      if (!tourOpenRef.current) await fetchSqlLogs();
     }
   }, [fetchSqlLogs]);
 
@@ -290,7 +292,7 @@ export function ItsewuApp() {
       notify(message, true);
     } finally {
       if (version === dataVersion.current) setLoadingData(false);
-      await fetchSqlLogs();
+      if (!tourOpenRef.current) await fetchSqlLogs();
     }
   }, [activeWorkspace, filters, fetchSqlLogs, notify]);
 
@@ -429,11 +431,14 @@ export function ItsewuApp() {
       if (!wsMatch) throw new Error(`Workspace ${target.workspaceName} tidak ditemukan pada akun ini.`);
       if (wsMatch) {
         setActiveWsId(wsMatch.workspace_id);
-        setFilters({ q: "", categoryId: "", tipe: "", status: "", from: "", to: "" });
+        // Preserve the reference when filters are already clear. Changing it reloads six endpoints.
+        setFilters(prev => loadError || Object.values(prev).some(Boolean)
+          ? { q: "", categoryId: "", tipe: "", status: "", from: "", to: "" }
+          : prev);
       }
     }
     if (target.tab) setActiveTab(target.tab);
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 45000;
     await new Promise(r => setTimeout(r, 300));
     while (tourReady.current.loading || (target.workspaceName && tourReady.current.workspaceName !== target.workspaceName) || (target.tab && tourReady.current.tab !== target.tab)) {
       if (Date.now() > deadline) throw new Error("Gagal memuat workspace simulasi.");
@@ -455,9 +460,13 @@ export function ItsewuApp() {
       onDemoReset={handleDemoReset}
       onNavigateUi={handleTourNavigate}
       onDatabaseMutated={async () => {
-        const version = logoutVersion.current;
-        await loadSession();
-        if (version === logoutVersion.current) await loadWorkspaceData();
+        // Read-only tour steps only need the report, not another session and full dashboard.
+        if (!activeWorkspace) throw new Error("Workspace belum tersedia.");
+        const version = dataVersion.current;
+        const response = await tourFetch(`/api/reports?workspaceId=${activeWorkspace.workspace_id}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Laporan gagal dimuat.");
+        if (version === dataVersion.current) setReport(data);
       }}
     />
   );

@@ -523,10 +523,10 @@ test('autoplay starts registration at step one without clearing existing data an
       else if (name === 'budget-create') budgets.add(payload.category);
       else if (name === 'shift-limit') { assert.ok(budgets.has('Makan') && budgets.has('Transportasi')); }
       else if (name === 'create-org') accounts.get(current).add(payload.workspaceName);
-      else if (name === 'add-member') { assert.equal(current, flow.DEMO_OWNER.email); assert.ok(accounts.has(payload.email)); accounts.get(payload.email).add(active); memberAdded = true; }
-      else if (name === 'insert-tx' && active === flow.ORG_DEMO) { assert.equal(current, flow.DEMO_MEMBER.email); assert.equal(memberAdded, true); pending++; }
-      else if (name === 'org-approval') { assert.equal(current, flow.DEMO_OWNER.email); assert.equal(pending, 1); pending--; }
-      else if (name === 'iuran-create') { assert.equal(memberAdded, true); dues = true; }
+      else if (name === 'add-member') { assert.equal(current, [...accounts.keys()][0]); assert.ok(accounts.has(payload.email)); accounts.get(payload.email).add(active); memberAdded = true; }
+      else if (name === 'insert-tx' && active === flow.ORG_DEMO) { assert.equal(current, [...accounts.keys()][1]); assert.equal(memberAdded, true); pending++; }
+      else if (name === 'org-approval') { assert.equal(current, [...accounts.keys()][0]); assert.equal(pending, 1); pending--; }
+      else if (name === 'iuran-create') { assert.equal(payload.memberEmail, [...accounts.keys()][1]); assert.equal(memberAdded, true); dues = true; }
       else if (name === 'iuran-lunas') { assert.equal(dues, true); dues = false; }
     },
   };
@@ -592,4 +592,68 @@ test('closing during step-one preparation prevents hidden registration and allow
   for (let i = 0; i < 10 && !actions; i++) await new Promise(setImmediate);
   assert.equal(actions, 1);
   assert.equal(dataRequests, 0);
+});
+
+test('each run starts with new registration addresses and uses them throughout the organization flow', () => {
+  const { createDemoSteps } = load('src/lib/demo-flow.ts');
+  const steps = createDemoSteps();
+  const byId = id => steps.find(s => s.id === id);
+  assert.equal(steps[0].action, 'register');
+  const owner = steps[0].payload.email;
+  const member = byId('register-member').payload.email;
+  assert.notEqual(owner, createDemoSteps()[0].payload.email);
+  assert.notEqual(member, owner);
+  for (const id of ['owner-login', 'approve-login']) assert.equal(byId(id).payload.email, owner);
+  for (const id of ['invite', 'member-login']) assert.equal(byId(id).payload.email, member);
+  assert.equal(byId('dues').payload.memberEmail, member);
+  assert.ok(byId('negative-test').sql.includes(owner));
+});
+
+test('the SQL summary keeps the two main operations, hides parameters and ignores refresh noise', () => {
+  const { summarizeTourSql } = load('src/lib/demo-flow.ts');
+  const trace = (...sql) => sql.map(sql => ({ sql, params: ['private'], status: 'OK' }));
+  const login = summarizeTourSql({action:'login'}, trace(
+    'SELECT * FROM users ORDER BY user_id', 'SELECT password_hash FROM users WHERE LOWER(email) = LOWER($1)',
+    'SELECT w.nama FROM workspace_members wm JOIN workspaces w ON true', 'SELECT * FROM v_cashflow_workspace'));
+  assert.equal(login.length, 2);
+  assert.match(login[0], /cari akun lewat email/);
+  assert.match(login[1], /workspace_members/);
+  assert.doesNotMatch(login.join(' '), /password_hash|private/);
+  const org = summarizeTourSql({action:'create-org'}, trace('BEGIN', 'INSERT INTO workspaces (nama)',
+    'INSERT INTO workspace_members (role)', 'INSERT INTO categories', 'INSERT INTO categories', 'COMMIT'));
+  assert.equal(org.join(','), 'INSERT INTO workspaces · buat workspace,INSERT INTO workspace_members · jadikan pemilik admin');
+  const transfer = summarizeTourSql({action:'shift-limit'}, trace('UPDATE budgets SET limit_amount = limit_amount - $1',
+    'UPDATE budgets SET limit_amount = limit_amount + $1'));
+  assert.equal(transfer.length, 2);
+  assert.equal(summarizeTourSql({action:'register'}, []).length, 0);
+});
+
+test('organization autoplay waits for a disabled submit and never retries an actual submission', async () => {
+  const timers = new Map();
+  let attempts = 0, sends = 0;
+  const form = {
+    querySelector: () => ({ disabled: ++attempts < 3 }),
+    reportValidity: () => true,
+    requestSubmit: () => { sends++; },
+  };
+  const ui = load('src/lib/sql-tour.ts', {
+    react: { useRef: current => ({ current }), useEffect: callback => callback() },
+    __globals: {
+      document: { getElementById: () => form, querySelector: () => null },
+      setTimeout: (fn, ms) => { timers.set(ms, fn); return ms; },
+      clearTimeout: ms => timers.delete(ms),
+    },
+  });
+  ui.useTourAction('create-org', () => {}, () => ui.submitTourForm('new-org-form'));
+  const action = ui.runTourAction('create-org', true, new AbortController().signal);
+  function tick(ms) { const fn = timers.get(ms); timers.delete(ms); fn(); }
+  tick(2400);
+  tick(250);
+  assert.equal(sends, 0);
+  tick(250);
+  assert.equal(sends, 1);
+  assert.equal(timers.has(250), false);
+  ui.finishTourAction('create-org');
+  await action;
+  assert.equal(timers.size, 0);
 });

@@ -22,12 +22,14 @@ export function finishTourAction(name: string, error?: unknown) {
   if (error) pending.reject(error instanceof Error ? error : new Error(String(error)));
   else pending.resolve();
 }
+class FormNotReady extends Error {}
+
 export function submitTourForm(id: string) {
   const form = document.getElementById(id) as HTMLFormElement | null;
-  if (!form) throw new Error("Form simulasi belum tersedia.");
+  if (!form) throw new FormNotReady("Form simulasi belum tersedia.");
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
     ?? document.querySelector<HTMLButtonElement>(`button[form="${id}"][type="submit"]`);
-  if (submit?.disabled) return; // A manual submit may already be in flight during autoplay.
+  if (submit?.disabled) throw new FormNotReady("Form belum siap dikirim. Periksa isian lalu lanjutkan.");
   if (!form.reportValidity()) throw new Error("Periksa isian form simulasi.");
   form.requestSubmit();
 }
@@ -41,8 +43,28 @@ export async function runTourAction(name: string, automatic: boolean, signal: Ab
   await new Promise<void>((resolve, reject) => {
     let autoTimer: ReturnType<typeof setTimeout>;
     let focusTimer: ReturnType<typeof setTimeout>;
+    const selectors: Record<string, string> = {
+      register: "#auth-form", login: "#auth-form",
+      "choose-workspace": "#workspace-onboarding-form", "configure-workspace": "#workspace-onboarding-form", "confirm-workspace": "#workspace-onboarding-form",
+      "budget-create": "#budget-create-form", "goal-create": "#goal-create-form", "goal-contribute": "#goal-contrib-form",
+      "create-org": "#new-org-form", "add-member": "#member-add-form", "iuran-create": "#iuran-create-form", "insert-tx": "#quick-trx-form", "shift-limit": "#budget-transfer-form",
+      "org-approval": "[data-tour-approval]", "iuran-lunas": '[role="alertdialog"]',
+    };
     let focused: HTMLElement | null = null;
-    const cleanup = () => { clearTimeout(focusTimer); focused?.removeAttribute("data-tour-active"); clearTimeout(autoTimer); clearTimeout(timeout); signal.removeEventListener("abort", cancel); pending = null; };
+    let submitted = false;
+    const trackSubmit = (event: Event) => {
+      if (event.target instanceof HTMLFormElement && event.target.matches(selectors[name] ?? "form")) submitted = true;
+    };
+    if (automatic) document.addEventListener?.("submit", trackSubmit, true);
+    const cleanup = () => {
+      document.removeEventListener?.("submit", trackSubmit, true);
+      clearTimeout(focusTimer);
+      focused?.removeAttribute("data-tour-active");
+      clearTimeout(autoTimer);
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+      pending = null;
+    };
     const fail = (e: Error) => { cleanup(); reject(e); };
     const cancel = () => fail(new Error("Simulasi dihentikan."));
     const timeout = setTimeout(() => fail(new Error("Waktu menunggu habis. Jalankan lagi untuk melanjutkan.")), 180000);
@@ -52,21 +74,26 @@ export async function runTourAction(name: string, automatic: boolean, signal: Ab
       if (signal.aborted) { cancel(); return; }
       actions.get(name)!.prepare(payload);
       focusTimer = setTimeout(() => {
-        const selectors: Record<string, string> = {
-          register: "#auth-form", login: "#auth-form",
-          "choose-workspace": "#workspace-onboarding-form", "configure-workspace": "#workspace-onboarding-form", "confirm-workspace": "#workspace-onboarding-form",
-          "budget-create": "#budget-create-form", "goal-create": "#goal-create-form", "goal-contribute": "#goal-contrib-form",
-          "create-org": "#new-org-form", "add-member": "#member-add-form", "iuran-create": "#iuran-create-form", "insert-tx": "#quick-trx-form", "shift-limit": "#budget-transfer-form",
-          "org-approval": "[data-tour-approval]", "iuran-lunas": '[role="alertdialog"]',
-        };
         focused = document.querySelector<HTMLElement>(selectors[name] ?? "form");
         focused?.setAttribute("data-tour-active", "true");
         focused?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }, 350);
-      if (automatic) autoTimer = setTimeout(() => {
-        if (signal.aborted) return;
-        try { actions.get(name)!.submit(); } catch (e) { fail(e as Error); }
-      }, 2400);
+      if (automatic) {
+        // Retry readiness only. A submitted form must never be sent twice, even on a slow network.
+        const prepared = actions.get(name);
+        const submitWhenReady = (retries: number) => {
+          if (signal.aborted || submitted) return;
+          try {
+            if (!prepared || actions.get(name) !== prepared) throw new Error("Halaman berubah. Jalankan langkah ini lagi.");
+            prepared.submit();
+          } catch (e) {
+            if (e instanceof FormNotReady && retries > 0) {
+              autoTimer = setTimeout(() => submitWhenReady(retries - 1), 250);
+            } else fail(e as Error);
+          }
+        };
+        autoTimer = setTimeout(() => submitWhenReady(20), 2400);
+      }
     } catch (e) { fail(e as Error); }
   });
 }

@@ -228,7 +228,7 @@ export async function PATCH(req: NextRequest) {
         if (infoRes.rowCount === 0) throw new Error("Tagihan peserta tidak ditemukan.");
         const info = infoRes.rows[0];
 
-        const membership = await getWorkspaceMembership(info.workspace_id, user.user_id);
+        const membership = await getWorkspaceMembership(info.workspace_id, user.user_id, tx.query);
         if (!membership || membership.role !== "ADMIN") {
           throw new Error("Hanya ADMIN organisasi yang dapat menandai iuran LUNAS.");
         }

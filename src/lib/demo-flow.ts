@@ -1,6 +1,4 @@
-import type { TourPayload } from "./sql-tour";
-export const DEMO_OWNER = { email: "siswa.demo@itsewu.test", password: "Demo12345!", name: "Siswa Demo" };
-export const DEMO_MEMBER = { email: "anggota.demo@itsewu.test", password: "Demo12345!", name: "Anggota Demo" };
+import type { TourLog, TourPayload } from "./sql-tour";
 export const PERSONAL_DEMO = "Keuangan Siswa Demo";
 export const ORG_DEMO = "Panitia Demo ITSEWU";
 export interface DemoStep {
@@ -9,7 +7,11 @@ export interface DemoStep {
   tab?: "overview" | "transactions" | "budgets" | "special" | "master" | "reports";
   expectError?: boolean; sql?: string;
 }
-export const DEMO_STEPS: DemoStep[] = [
+export function createDemoSteps(): DemoStep[] {
+  const runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const DEMO_OWNER = { email: `siswa.demo.${runId}@itsewu.test`, password: "Demo12345!", name: "Siswa Demo" };
+  const DEMO_MEMBER = { email: `anggota.demo.${runId}@itsewu.test`, password: "Demo12345!", name: "Anggota Demo" };
+  return [
   { id: "register-owner", title: "Daftar akun siswa", explanation: "Daftarkan akun siswa baru. Isi form Daftar; hanya akun yang dibuat, belum ada workspace. Tidak perlu mengosongkan database untuk memulai.", action: "register", payload: DEMO_OWNER, authScreen: true },
   { id: "choose-owner", title: "Pilih workspace pribadi", explanation: "Pilih tujuan Pribadi / siswa pada onboarding asli.", action: "choose-workspace", payload: { kind: "PERSONAL" } },
   { id: "configure-owner", title: "Siapkan workspace siswa", explanation: "Atur nama dan kategori awal. Tidak ada saldo atau transaksi buatan.", action: "configure-workspace", payload: { workspaceName: PERSONAL_DEMO } },
@@ -41,6 +43,51 @@ export const DEMO_STEPS: DemoStep[] = [
     sql: `INSERT INTO transactions (category_id, tipe, amount, tanggal, keterangan, status, created_by, approved_by, approved_at)
 SELECT c.category_id, 'EXPENSE', -50000, CURRENT_DATE, '[Simulasi] Uji nominal negatif', 'APPROVED', u.user_id, u.user_id, NOW()
 FROM categories c JOIN workspaces w ON w.workspace_id = c.workspace_id JOIN users u ON u.user_id = w.created_by
-WHERE w.nama = 'Keuangan Siswa Demo' AND c.nama = 'Makan';` },
+WHERE w.nama = 'Keuangan Siswa Demo' AND c.nama = 'Makan' AND u.email = '${DEMO_OWNER.email}';` },
   { id: "restore", title: "Selesai: muat seed kembali", explanation: "Setelah demo selesai, pulihkan data seed dan kembali ke halaman masuk. Akun serta data simulasi diganti oleh seed awal.", action: "restore-seed" },
 ];
+}
+
+const descriptions: Record<string, string> = {
+  users: "daftarkan akun",
+  workspaces: "buat workspace",
+  workspace_members: "tambahkan anggota",
+  transactions: "catat transaksi",
+  budgets: "buat anggaran",
+  financial_goals: "buat target tabungan",
+  goal_contributions: "simpan setoran",
+  iuran: "buat iuran",
+  iuran_shares: "buat tagihan anggota",
+};
+
+/** Short excerpts from this step's trace. Never substitute a sample query for missing SQL. */
+export function summarizeTourSql(step: DemoStep, logs: TourLog[]) {
+  const lines: string[] = [];
+  for (const log of logs) {
+    const sql = log.sql.trim().replace(/\s+/g, " ");
+    const write = sql.match(/^(INSERT INTO|UPDATE|DELETE FROM) (\w+)/i);
+    let excerpt = "";
+    if (write) {
+      excerpt = write[0];
+      const table = write[2].toLowerCase();
+      let meaning = descriptions[table];
+      if (step.expectError) meaning = "uji nominal negatif";
+      else if (step.action === "shift-limit") meaning = sql.includes(" - ") ? "kurangi limit" : "tambah limit";
+      else if (step.action === "org-approval") meaning = "setujui pengajuan";
+      else if (step.action === "iuran-lunas") meaning = table === "transactions" ? "catat pemasukan" : "tandai lunas";
+      else if (step.id === "request") meaning = "simpan pengajuan";
+      else if (table === "workspace_members" && step.action !== "add-member") meaning = "jadikan pemilik admin";
+      if (meaning) excerpt += " · " + meaning;
+    } else if (step.action === "login") {
+      if (/FROM users WHERE LOWER\(email\)/i.test(sql)) excerpt = "SELECT … FROM users · cari akun lewat email";
+      if (/FROM workspace_members wm JOIN workspaces/i.test(sql)) excerpt = "SELECT … FROM workspace_members · cari workspace akun";
+    } else if (!step.action && !step.expectError && /FROM v_cashflow_workspace\b/i.test(sql)) {
+      excerpt = "SELECT … FROM v_cashflow_workspace · baca saldo";
+    }
+    if (!excerpt) continue;
+    const line = excerpt + (log.status === "ERROR" ? " · ditolak" : "");
+    if (!lines.includes(line)) lines.push(line);
+    if (lines.length === 2) break;
+  }
+  return lines;
+}
