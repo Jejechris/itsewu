@@ -294,6 +294,8 @@ test('reset from step three resets both simulation panels to step one', async ()
     '@/lib/simulation-state': state,
     '@/lib/demo-flow': load('src/lib/demo-flow.ts'),
     '@/lib/sql-tour': { endTourTrace() {}, beginTourTrace() {} },
+    './TourSqlStage': { TourSqlStage: 'sql-stage' },
+    '@/lib/sql-presentation': load('src/lib/sql-presentation.ts'),
     './SqlResultView': { SqlResultView: () => null },
     './ui/SlideOverSheet': { SlideOverSheet: 'section' },
     '@/lib/format': { formatRupiah: String },
@@ -373,6 +375,8 @@ test('inspector ignores an actual in-flight step response after a reset event', 
   const Component = load('src/components/SqlInspector.tsx', {
     react: harness.react,
     '@/lib/simulation-state': state,
+    './TourSqlStage': { TourSqlStage: 'sql-stage' },
+    '@/lib/sql-presentation': load('src/lib/sql-presentation.ts'),
     './SqlResultView': { SqlResultView: 'result-view' },
     './ui/SlideOverSheet': { SlideOverSheet: 'section' },
     '@/lib/format': { formatRupiah: String },
@@ -544,6 +548,8 @@ test('autoplay starts registration at step one without clearing existing data an
   const Component = load('src/components/SqlTourOverlay.tsx', {
     react: harness.react,
     '@/lib/simulation-state': state, '@/lib/demo-flow': flow, '@/lib/sql-tour': bridge,
+    './TourSqlStage': { TourSqlStage: 'sql-stage' },
+    '@/lib/sql-presentation': load('src/lib/sql-presentation.ts'),
     './SqlResultView': { SqlResultView: 'result-view' }, fetch,
     __globals: { window: target, Event, setTimeout: fn => { queueMicrotask(fn); return 0; }, clearTimeout() {} },
   }).SqlTourOverlay;
@@ -575,6 +581,8 @@ test('closing during step-one preparation prevents hidden registration and allow
   const Component = load('src/components/SqlTourOverlay.tsx', {
     react: harness.react, '@/lib/simulation-state': state, '@/lib/demo-flow': load('src/lib/demo-flow.ts'),
     '@/lib/sql-tour': { beginTourTrace() {}, endTourTrace: () => [], runTourAction: async name => { assert.equal(name, 'register'); actions++; throw new Error('test stop'); } },
+    './TourSqlStage': { TourSqlStage: 'sql-stage' },
+    '@/lib/sql-presentation': load('src/lib/sql-presentation.ts'),
     './SqlResultView': { SqlResultView: 'result-view' },
     fetch: async () => { dataRequests++; throw new Error('Autoplay must not call data management before registration'); },
     __globals: { window: target, Event },
@@ -609,23 +617,23 @@ test('each run starts with new registration addresses and uses them throughout t
   assert.ok(byId('negative-test').sql.includes(owner));
 });
 
-test('the SQL summary keeps the two main operations, hides parameters and ignores refresh noise', () => {
-  const { summarizeTourSql } = load('src/lib/demo-flow.ts');
+test('presentation selects actual queries with explanations and ignores refresh noise', () => {
+  const { selectTourQueries } = load('src/lib/demo-flow.ts');
   const trace = (...sql) => sql.map(sql => ({ sql, params: ['private'], status: 'OK' }));
-  const login = summarizeTourSql({action:'login'}, trace(
+  const login = selectTourQueries({action:'login'}, trace(
     'SELECT * FROM users ORDER BY user_id', 'SELECT password_hash FROM users WHERE LOWER(email) = LOWER($1)',
     'SELECT w.nama FROM workspace_members wm JOIN workspaces w ON true', 'SELECT * FROM v_cashflow_workspace'));
   assert.equal(login.length, 2);
-  assert.match(login[0], /cari akun lewat email/);
-  assert.match(login[1], /workspace_members/);
-  assert.doesNotMatch(login.join(' '), /password_hash|private/);
-  const org = summarizeTourSql({action:'create-org'}, trace('BEGIN', 'INSERT INTO workspaces (nama)',
+  assert.match(login[0].explanation, /mencari akun lewat email/);
+  assert.match(login[1].log.sql, /workspace_members/);
+  assert.equal(login[0].log.sql, 'SELECT password_hash FROM users WHERE LOWER(email) = LOWER($1)');
+  const org = selectTourQueries({action:'create-org'}, trace('BEGIN', 'INSERT INTO workspaces (nama)',
     'INSERT INTO workspace_members (role)', 'INSERT INTO categories', 'INSERT INTO categories', 'COMMIT'));
-  assert.equal(org.join(','), 'INSERT INTO workspaces · buat workspace,INSERT INTO workspace_members · jadikan pemilik admin');
-  const transfer = summarizeTourSql({action:'shift-limit'}, trace('UPDATE budgets SET limit_amount = limit_amount - $1',
+  assert.equal(org.map(q => q.log.sql).join(','), 'INSERT INTO workspaces (nama),INSERT INTO workspace_members (role)');
+  const transfer = selectTourQueries({action:'shift-limit'}, trace('UPDATE budgets SET limit_amount = limit_amount - $1',
     'UPDATE budgets SET limit_amount = limit_amount + $1'));
   assert.equal(transfer.length, 2);
-  assert.equal(summarizeTourSql({action:'register'}, []).length, 0);
+  assert.equal(selectTourQueries({action:'register'}, []).length, 0);
 });
 
 test('organization autoplay waits for a disabled submit and never retries an actual submission', async () => {
@@ -656,4 +664,42 @@ test('organization autoplay waits for a disabled submit and never retries an act
   ui.finishTourAction('create-org');
   await action;
   assert.equal(timers.size, 0);
+});
+
+test('the presentation renders complete SQL with readable values, preserving casts and literals', () => {
+  const { displaySql, sqlFragments } = load('src/lib/sql-presentation.ts');
+  const params = ["O'Neil $2", 25000, false, null, 5, 6, 7, 8, 9, '2026-12-13'];
+  const sql = "SELECT '$1' AS sample, $1, $2, $3, $4, $10::DATE FROM users WHERE user_id = $5";
+  const text = displaySql({ sql, params });
+  assert.equal(text.replace(/\s+/g, ' '), "SELECT '$1' AS sample, 'O''Neil $2', 25000, FALSE, NULL, '2026-12-13'::DATE FROM users WHERE user_id = 5;");
+  assert.equal(sqlFragments(text).map(x => x.text).join(''), text);
+  assert.equal(params[0], "O'Neil $2");
+  assert.match(displaySql({sql:'INSERT INTO users VALUES ($1)',params:['[disembunyikan]']}), /disembunyikan/);
+});
+
+test('autoplay waits for the presentation and reset cancels the pending slide', async () => {
+  const target = new EventTarget();
+  target.innerWidth = 1200;
+  const state = load('src/lib/simulation-state.ts', { __globals: { window: target, Event } });
+  const harness = hookHarness();
+  const actions = [];
+  const Component = load('src/components/SqlTourOverlay.tsx', {
+    react: harness.react, '@/lib/simulation-state': state, '@/lib/demo-flow': load('src/lib/demo-flow.ts'),
+    './TourSqlStage': { TourSqlStage: 'sql-stage' },
+    '@/lib/sql-presentation': load('src/lib/sql-presentation.ts'),
+    './SqlResultView': { SqlResultView: 'result-view' },
+    '@/lib/sql-tour': { beginTourTrace() {}, endTourTrace: () => [{ sql:'INSERT INTO users VALUES ($1)', params:['[disembunyikan]'] }],
+      runTourAction: async name => { actions.push(name); } },
+    __globals: { window: target, Event, setTimeout: fn => { queueMicrotask(fn); return 0; } },
+  }).SqlTourOverlay;
+  const render = () => harness.render(Component, {open:true, onShowLogin:async () => {}});
+  nodes(render()).find(n => n.type === 'button' && label(n).includes('Auto-Play')).props.onClick();
+  await new Promise(setImmediate);
+  const slide = () => nodes(render()).find(n => n.type === 'sql-stage');
+  assert.equal(slide().props.automatic, true);
+  assert.deepEqual(actions, ['register']);
+  state.announceSimulationReset();
+  await new Promise(setImmediate);
+  assert.equal(slide(), undefined);
+  assert.deepEqual(actions, ['register']);
 });

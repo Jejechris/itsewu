@@ -48,46 +48,49 @@ WHERE w.nama = 'Keuangan Siswa Demo' AND c.nama = 'Makan' AND u.email = '${DEMO_
 ];
 }
 
-const descriptions: Record<string, string> = {
-  users: "daftarkan akun",
-  workspaces: "buat workspace",
-  workspace_members: "tambahkan anggota",
-  transactions: "catat transaksi",
-  budgets: "buat anggaran",
-  financial_goals: "buat target tabungan",
-  goal_contributions: "simpan setoran",
-  iuran: "buat iuran",
-  iuran_shares: "buat tagihan anggota",
+const explanations: Record<string, string> = {
+  users: "INSERT menyimpan akun baru. Nilai pendaftaran disamarkan agar data pribadi dan hash kata sandi tidak terlihat.",
+  workspaces: "INSERT membuat ruang keuangan baru. Kolom created_by menyimpan ID pembuatnya.",
+  workspace_members: "Satu baris menghubungkan pengguna dengan organisasi. Peran MEMBER memberi akses sebagai anggota.",
+  transactions: "INSERT mencatat nominal, kategori, dan tanggal. Transaksi berstatus APPROVED langsung masuk perhitungan saldo.",
+  budgets: "Anggaran disimpan untuk satu kategori dan periode. limit_amount menentukan batas pengeluaran.",
+  financial_goals: "Target tabungan baru dimulai dengan status ACTIVE. target_amount menyimpan jumlah yang ingin dicapai.",
+  goal_contributions: "Setoran dihubungkan ke target melalui goal_id. Jumlah semua setoran menentukan progresnya.",
+  iuran: "INSERT membuat tagihan bersama dan menentukan nominal yang harus dibayar tiap anggota.",
+  iuran_shares: "Setiap peserta mendapat satu tagihan. Status awal BELUM berarti pembayaran masih ditunggu.",
 };
 
-/** Short excerpts from this step's trace. Never substitute a sample query for missing SQL. */
-export function summarizeTourSql(step: DemoStep, logs: TourLog[]) {
-  const lines: string[] = [];
+export type TourQuery = { log: TourLog; explanation: string };
+
+/** Keep the original trace rows, including bind values, for the two central operations. */
+export function selectTourQueries(step: DemoStep, logs: TourLog[]) {
+  const cards: TourQuery[] = [];
   for (const log of logs) {
     const sql = log.sql.trim().replace(/\s+/g, " ");
-    const write = sql.match(/^(INSERT INTO|UPDATE|DELETE FROM) (\w+)/i);
-    let excerpt = "";
+    const write = sql.match(/^(INSERT INTO|UPDATE) (\w+)/i);
+    let explanation = "";
     if (write) {
-      excerpt = write[0];
       const table = write[2].toLowerCase();
-      let meaning = descriptions[table];
-      if (step.expectError) meaning = "uji nominal negatif";
-      else if (step.action === "shift-limit") meaning = sql.includes(" - ") ? "kurangi limit" : "tambah limit";
-      else if (step.action === "org-approval") meaning = "setujui pengajuan";
-      else if (step.action === "iuran-lunas") meaning = table === "transactions" ? "catat pemasukan" : "tandai lunas";
-      else if (step.id === "request") meaning = "simpan pengajuan";
-      else if (table === "workspace_members" && step.action !== "add-member") meaning = "jadikan pemilik admin";
-      if (meaning) excerpt += " · " + meaning;
+      explanation = explanations[table];
+      if (step.expectError) explanation = "CHECK mengharuskan nominal lebih dari nol. PostgreSQL menolak nilai negatif sehingga saldo tetap sama.";
+      else if (step.action === "shift-limit") explanation = sql.includes(" - ")
+        ? "UPDATE mengurangi batas Transportasi sebesar Rp50.000. WHERE memilih anggaran asal."
+        : "Rp50.000 ditambahkan ke batas Makan. Kedua perubahan disimpan bersama supaya total anggaran tetap sama.";
+      else if (step.action === "org-approval") explanation = "UPDATE mengubah pengajuan menjadi APPROVED. Transaksi sekarang ikut dihitung dalam saldo kas.";
+      else if (step.action === "iuran-lunas") explanation = table === "transactions"
+        ? "Pembayaran iuran dicatat sebagai pemasukan kas organisasi."
+        : "UPDATE menandai tagihan sebagai LUNAS. transaction_id menghubungkannya dengan catatan pemasukan tadi.";
+      else if (step.id === "request") explanation = "Pengajuan disimpan dengan status PENDING. Saldo kas baru berubah setelah admin menyetujui.";
+      else if (table === "workspace_members" && step.action !== "add-member") explanation = "Pembuat workspace mendapat peran ADMIN agar bisa mengatur ruang keuangan ini.";
     } else if (step.action === "login") {
-      if (/FROM users WHERE LOWER\(email\)/i.test(sql)) excerpt = "SELECT … FROM users · cari akun lewat email";
-      if (/FROM workspace_members wm JOIN workspaces/i.test(sql)) excerpt = "SELECT … FROM workspace_members · cari workspace akun";
+      if (/FROM users WHERE LOWER\(email\)/i.test(sql)) explanation = "SELECT mencari akun lewat email. LOWER membuat huruf besar dan kecil dianggap sama. Aplikasi lalu memeriksa kata sandi.";
+      if (/FROM workspace_members wm JOIN workspaces/i.test(sql)) explanation = "JOIN mencocokkan data keanggotaan dengan workspace. Hasilnya menentukan ruang dan peran yang tersedia setelah login.";
     } else if (!step.action && !step.expectError && /FROM v_cashflow_workspace\b/i.test(sql)) {
-      excerpt = "SELECT … FROM v_cashflow_workspace · baca saldo";
+      explanation = "SELECT membaca pemasukan, pengeluaran, dan saldo dari view. WHERE membatasi hasil ke workspace yang sedang dibuka.";
     }
-    if (!excerpt) continue;
-    const line = excerpt + (log.status === "ERROR" ? " · ditolak" : "");
-    if (!lines.includes(line)) lines.push(line);
-    if (lines.length === 2) break;
+    if (!explanation || cards.some(card => card.explanation === explanation)) continue;
+    cards.push({ log, explanation });
+    if (cards.length === 2) break;
   }
-  return lines;
+  return cards;
 }

@@ -1,4 +1,5 @@
 "use client";
+import { displaySql } from "@/lib/sql-presentation";
 import { SIMULATION_RESET_EVENT, createSimulationEpoch } from "@/lib/simulation-state";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -325,10 +326,7 @@ export function SqlInspector({
   }).length;
 
   async function handleCopy(item: SqlLogItem) {
-    const text =
-      item.params.length > 0
-        ? `${item.sql}\n-- params: ${JSON.stringify(item.params)}`
-        : item.sql;
+    const text = displaySql(item);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(item.id);
@@ -965,14 +963,12 @@ export function SqlInspector({
                       </div>
 
                       <pre className="font-mono text-[11px] text-[var(--ink-primary)] whitespace-pre-wrap break-all leading-relaxed bg-[var(--bg-canvas)] p-2.5 rounded-lg border border-[var(--border-subtle)]">
-                        {item.sql}
+                        {displaySql(item)}
                       </pre>
-
-                      {item.params.length > 0 && (
-                        <div className="font-mono text-[11px] text-[var(--ink-secondary)] break-all">
-                          params: {JSON.stringify(item.params)}
-                        </div>
-                      )}
+                      {item.params.length > 0 && <details>
+                        <summary className="cursor-pointer text-[var(--ink-muted)]">SQL dengan parameter</summary>
+                        <pre className="mt-2 whitespace-pre-wrap break-words">{item.sql}</pre>
+                      </details>}
 
                       {item.error && (
                         <div className="font-mono text-[11px] text-[var(--status-danger)]">
